@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readInputs } from './codex-runner.mjs';
 import { createBrainstormCatalog } from './brainstorm-catalog.mjs';
@@ -39,7 +39,17 @@ function blocksFurtherRequests(error) {
   return /请填写这个服务|请在菜单中保存|钥匙串|HTTP (?:40[12349]|429|5\d\d)|限额|限流|超过配额|额度|超时|连接服务失败|网络连接|timed out|ENOTFOUND|ECONN|rate.limit|unauthorized|quota|Codex 调用失败|参考图读取失败/i
     .test([error?.code, error?.message].join(' '));
 }
+const fingerprint = bytes=>createHash('sha256').update(bytes).digest('hex');
 function interrupt(round) {
+  if (round.director) {
+    const reviewing = round.images.length===10 && round.images.every(i=>i.status==='done');
+    round.director.stage = 'stopped';
+    if (reviewing) {
+      round.status = 'done';
+      round.director.error = '评审已中断，十张作品已保留，可单独重新评审。';
+      return;
+    }
+  }
   round.status = 'stopped';
   round.error = '本轮已中断，已经完成的作品已保留。可手动重试剩余作品。';
   for (const image of round.images) {
@@ -221,6 +231,45 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
     });
   }
 
+  // Snapshot the ten registered originals once. Never let a later file change
+  // silently move a recommendation to another version of the artwork.
+  function checkedOriginal(s,image) {
+    const fd = openSync(pathOf(s,image),constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const file = fstatSync(fd);
+      check(file.isFile() && file.size>0 && file.size<=32*1024*1024,'评审需要每张不超过 32 MB 的原图。');
+      const data = readFileSync(fd);
+      check(fingerprint(data)===image.sha256,'作品原图已改变，无法按原稿评审。');
+      return data;
+    } finally { closeSync(fd); }
+  }
+  async function assess(s,round,signal) {
+    const director = round.director;
+    director.stage = 'reviewing';
+    save(s);
+    try {
+      const review = await temporary(async dir => {
+        const images = round.images.map(image => {
+          const path = join(dir,randomUUID()+'.'+image.format);
+          writeFileSync(path,checkedOriginal(s,image),{flag:'wx',mode:0o600});
+          return {id:image.id,sha256:image.sha256,path};
+        });
+        const result = await engine.review({...origin(round),roundNumber:round.number,images,signal,dir});
+        signal.throwIfAborted();
+        for (const image of round.images) checkedOriginal(s,image);
+        return {...result,originals:images.map(({id,sha256})=>({id,sha256})),reviewedAt:new Date().toISOString()};
+      });
+      signal.throwIfAborted();
+      director.review = review;
+      director.stage = 'ready';
+    } catch (error) {
+      signal.throwIfAborted();
+      director.error = '评审未完成，十张作品已保留。'+message(error);
+      director.stage = 'failed';
+    }
+    round.status = 'done';
+  }
+
   function schedule(s, round) {
     const controller = new AbortController();
     const { signal } = controller;
@@ -229,6 +278,9 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
     setImmediate(async () => {
       if (signal.aborted) return;
       try {
+        // Retry review against the original round, without reconstructing
+        // parent/reference inputs or running planning and drawing again.
+        if (round.director?.stage==='reviewing') return await assess(s,round,signal);
         const local = file => ({...file, path:pathOf(s,file)});
         const prior = done(s);
         const parents = round.parentIds.map(id => local(prior.find(image => image.id === id)));
@@ -236,13 +288,21 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
         const common = {...origin(round), mode:round.mode, roundNumber:round.number,
           uploads:s.uploads.map(local), signal};
         if (!round.images.length) {
-          const plan = await temporary(dir => engine.plan({...common,dir,parents,refs}));
+          const {concepts,plan} = await temporary(async dir => {
+            const input = {...common,dir,parents,refs};
+            return round.director ? engine.direct(input) : {concepts:await engine.plan(input)};
+          });
           signal.throwIfAborted();
-          check(Array.isArray(plan) && plan.length === 10, '需要完整的 10 个方向，请重试');
-          round.images = plan.map(concept => ({...concept, id:randomUUID(), status:'pending'}));
+          check(Array.isArray(concepts) && concepts.length === 10, '需要完整的 10 个方向，请重试');
+          const images = concepts.map(concept => ({...concept, id:randomUUID(), status:'pending'}));
+          if (round.director) {
+            const shortlist = plan.shortlist.map((item,i)=>({...item,id:images[i].id}));
+            round.director.plan = {...plan,shortlist};
+            round.director.stage = 'drawing';
+          }
+          round.images = images;
           save(s);
         }
-        const fingerprint = bytes=>createHash('sha256').update(bytes).digest('hex');
         const seen = new Map();
         for (const [i,priorImage] of round.images.entries()) {
           if (priorImage.status==='done') seen.set(priorImage.sha256 || fingerprint(readFileSync(pathOf(s,priorImage))),i+1);
@@ -277,12 +337,17 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
           save(s);
         }
         const count = round.images.filter(i => i.status === 'done').length;
+        if (round.director) {
+          if (count===10) return await assess(s,round,signal);
+          round.director.stage = 'failed';
+        }
         round.status = count === 10 ? 'done' : count ? 'partial' : 'failed';
         if (count < 10) round.error = round.images.find(i => i.error)?.error || '部分作品未完成';
       } catch (error) {
         if (signal.aborted) return;
         interrupt(round);
         round.status = 'failed';
+        if (round.director) round.director.stage = 'failed';
         round.error = message(error);
       } finally {
         if (!signal.aborted) {
@@ -322,6 +387,18 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
       return;
     }
     check(!job, '请等待本轮结束或先停止本轮',409);
+    if (input.action === 'review') {
+      const r = s.rounds.find(r => r.id === input.roundId);
+      check(r?.status==='done' && ['stopped','failed'].includes(r.director?.stage) &&
+        !r.director.review && r.images.length===10 && r.images.every(i=>i.status==='done'),
+        '只可重新评审已出齐十张且评审未完成的总监轮次。',409);
+      r.status = 'running';
+      r.director.stage = 'reviewing';
+      delete r.director.error;
+      save(s);
+      schedule(s,r);
+      return;
+    }
     if (input.action === 'retry') {
       const r = s.rounds.find(r => r.id === input.roundId);
       check(r && ['failed','partial','stopped'].includes(r.status), '本轮无需重试',409);
@@ -332,12 +409,15 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
         delete image.error;
       }
       r.status = 'running';
+      if (r.director) r.director.stage = r.images.length ? 'drawing' : 'planning';
       delete r.error;
       save(s);
       schedule(s,r);
       return;
     }
     check(['save','start'].includes(input.action), '未知脑暴操作');
+    check(input.director===undefined || (input.action==='start' && typeof input.director==='boolean'),
+      '请在本轮开始时确认是否启用创意总监。');
     const draft = inputs({...origin(s), ...input});
     if (input.action === 'start' && !s.rounds.length) check(hasText(draft.brief),briefRequired);
     const refs = await references(s,input.refs ?? s.refs,signal);
@@ -359,6 +439,7 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
     check(draft.brief || draft.seed || refs.length || s.uploads.length || parentIds.length, '请先输入创意起点或选择参考图');
     const round = {id:randomUUID(), number:s.rounds.length + 1, ...draft, refs, mode, parentIds,
       status:'running', images:[]};
+    if (input.director===true) round.director = {version:'2.3',stage:'planning'};
     s.rounds.push(round);
     Object.assign(s, draft, { refs:refs.filter(item => item.locked) });
     save(s);
@@ -409,6 +490,12 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
         const file = [...s.uploads,...done(s),...s.refs,...s.rounds.flatMap(r => r.refs)]
           .find(f => (f.assetId ?? f.id) === fileId);
         check(file,'文件不存在',404);
+        if (file.status==='done' && file.sha256 && s.rounds.some(r=>r.director && r.images.includes(file))) {
+          let bytes;
+          try { bytes=checkedOriginal(s,file); }
+          catch { check(false,'无法验证本轮原图，请检查原件是否缺失或已变更。',409); }
+          return serve(res,bytes);
+        }
         return serve(res,readFileSync(pathOf(s,file)));
       }
       if (!read) {

@@ -2,7 +2,7 @@ import test from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as wait } from 'node:timers/promises';
+import { createBrainstormEngine } from './brainstorm-engine.mjs';
 import { createNightflight } from './service.mjs';
 import { pythonBinary } from './runtime-dependencies.mjs';
 
@@ -377,4 +378,173 @@ test('摄影底图并发受限，错误不泄漏且不重试，关闭工作台�
   assert.match((await pending).error,/取消/);
   assert.equal(calls,3);
   assert.deepEqual(readdirSync(join(root,'brainstorm')),[]);
+});
+
+const directorStart={action:'start',mode:'free',director:true};
+function directorEngine(options={}) {
+  const calls={direct:0,review:0};
+  const engine={
+    async direct(input) {
+      calls.direct++;
+      const concepts=Array.from({length:10},(_,i)=>({
+        title:'标题'+i,idea:'构思'+i,prompt:'画面'+i,refIds:[],parentIds:[],
+      }));
+      const plan={benefit:input.brief,features:['细节'],referenceCount:0,conventions:'推测',
+        shortlist:concepts.map(c=>({reason:c.idea})),rejected:[]};
+      return {plan,concepts};
+    },
+    async review(input) {
+      calls.review++;
+      return options.judge?.(input,calls.review) ?? {ballots:[],verdict:{}};
+    },
+  };
+  return {calls,engine};
+}
+
+test('总监仅单轮生效，结果绑定当轮原稿，重启不重跑或自动收藏',async t=>{
+  const {engine,calls}=directorEngine();
+  const {create,request,settled,draws,plans,close,reopen}=setup(t,engine);
+  const url=await create();
+  await request(url,{...directorStart,director:'yes'},400);
+  await request(url,directorStart);
+  const s=await settled(url), [r]=s.rounds;
+  assert.deepEqual(calls,{direct:1,review:1});
+  assert.equal(draws.length,10);
+  assert.equal(r.director.stage,'ready');
+  assert.deepEqual(r.director.plan.shortlist.map(item=>item.id),r.images.map(item=>item.id));
+  assert.deepEqual(r.director.review.originals,r.images.map(({id,sha256})=>({id,sha256})));
+  assert.deepEqual(s.favorites,[]);
+  close();reopen();
+  await request(url,{action:'review',roundId:r.id},409);
+  await request(url,{action:'start',mode:'free'});
+  const next=await settled(url);
+  assert.deepEqual(next.rounds[0],r);
+  assert.equal(next.rounds[1].director,undefined);
+  assert.equal(plans.length,1);
+  assert.deepEqual(calls,{direct:1,review:1});
+  assert.deepEqual((await request('/api/projects')).projects,[]);
+});
+
+test('缺图不投票，重试只补缺，评审异常只重评且沿用快照',async t=>{
+  const {engine,calls}=directorEngine({judge({brief:task,images},n){
+    assert.equal(task,brief);
+    assert.equal(images.length,10);
+    assert.deepEqual(readFileSync(images[0].path),swatch(1));
+    if(n===1) throw Error('HTTP 401 /private/secret');
+    return {ballots:[],verdict:{}};
+  }});
+  let draws=0;
+  const {create,request,settled}=setup(t,{...engine,async draw(){
+    if(++draws===6)throw Error('单张出图失败');
+    return swatch(draws);
+  }});
+  const url=await create();
+  await request(url,directorStart);
+  const [partial]=(await settled(url)).rounds;
+  assert.equal(partial.status,'partial');
+  assert.equal(calls.review,0);
+  const roundId=partial.id;
+  await request(url,{action:'review',roundId},409);
+  await request(url,{action:'save',brief:'后续改写的简报'});
+  await request(url,{action:'retry',roundId});
+  const [r]=(await settled(url)).rounds;
+  assert.equal(r.status,'done');
+  assert.equal(r.director.stage,'failed');
+  assert.doesNotMatch(r.director.error,/secret/);
+  assert.equal(r.director.review,undefined);
+  await request(url,{action:'retry',roundId},409);
+  await request(url,{action:'review',roundId});
+  const [retried]=(await settled(url)).rounds;
+  assert.equal(retried.director.stage,'ready');
+  assert.deepEqual(retried.images,r.images);
+  assert.deepEqual(calls,{direct:1,review:2});
+  assert.equal(draws,11);
+});
+
+test('停止及意外重开时只恢复评审，迟到结果和被换掉的原图不能产生建议',async t=>{
+  const gate=Promise.withResolvers(),entry=Promise.withResolvers();
+  const {engine,calls}=directorEngine({judge:async(input,n)=>{
+    if(n===1){entry.resolve();await gate.promise}
+    return {ballots:[],verdict:{},n};
+  }});
+  const {root,create,request,draws,close,reopen,settled}=setup(t,engine);
+  const url=await create();
+  await request(url,directorStart);
+  await entry.promise;
+  await request(url,{action:'stop'});
+  const s=await settled(url),[r]=s.rounds;
+  assert.equal(r.status,'done');
+  assert.equal(r.director.stage,'stopped');
+  gate.resolve();
+  close();
+  // Simulate loss of power just after the last 'done' write.
+  const db=new DatabaseSync(join(root,'nightflight.sqlite'));
+  r.status='running';r.director.stage='drawing';
+  db.prepare('UPDATE brainstorm_sessions SET state=? WHERE id=?').run(JSON.stringify(s),s.id);
+  db.close();reopen();
+  const review={action:'review',roundId:r.id};
+  const path=join(root,'brainstorm',s.id,r.images[0].assetId+'.png');
+  writeFileSync(path,swatch(97));
+  await request(url,review);
+  const failed=(await settled(url)).rounds[0];
+  assert.equal(failed.director.stage,'failed');
+  assert.equal(failed.director.review,undefined);
+  assert.equal(calls.review,1);
+  writeFileSync(path,swatch(1));
+  await request(url,review);
+  const final=(await settled(url)).rounds[0];
+  assert.equal(final.director.review.n,2);
+  assert.deepEqual(await request(r.images[0].url),swatch(1));
+  writeFileSync(path,swatch(92));
+  await request(r.images[0].url,undefined,409);
+  assert.equal(draws.length,10);
+});
+
+test('折晴新简报走完整调度，十四选十后，匿名评审只看十张实际回传图',async t=>{
+  const fresh='折晴口袋伞。给雨天搭地铁的通勤者看，卖点是收起来就能放进外套口袋。';
+  const concepts=['口袋剪影','伞骨折尺','零钱对照','一掌量伞','通勤卡刻度','伞柄负形','雨停收纳','折线变衣缝',
+    '衣架倒影','拉链路径','雨滴装饰','同色街景','拥挤车厢','标语叠排'];
+  let draws=0,blind=0,votes=0;
+  const engine=createBrainstormEngine({execute:async({prompt,files,outputSchema})=>{
+    const schema=outputSchema?.properties;
+    if (schema?.candidates) {
+      assert.ok(prompt.includes(fresh));
+      return {benefit:'折起来能放口袋',features:['收拢的伞骨','衣袋的开口'],conventions:'路人撑伞是可能的常用做法',
+        candidates:concepts.map(title=>({title,idea:'以'+title+'表现折叠',mechanism:title+'的尺度关系',parentIds:[],refIds:[]}))};
+    }
+    if (schema?.shortlist) {
+      assert.ok(prompt.includes(concepts[13]));
+      return {shortlist:concepts.slice(0,10).map((name,i)=>({id:'C'+(i+1),reason:'突出'+name,prompt:'定格'+name})),
+        rejected:concepts.slice(10).map((name,i)=>({id:'C'+(i+11),reason:name+'看不出收纳变化'}))};
+    }
+    if (!schema) {
+      assert.ok(prompt.includes('定格'+concepts[draws]));
+      return swatch(++draws);
+    }
+    assert.equal(draws,10);
+    assert.equal(files.length,10);
+    assert.ok(!prompt.includes(concepts[0]));
+    const match=n=>files.find(f=>readFileSync(f.path).equals(swatch(n))).id;
+    if (schema.impressions) {
+      assert.equal(votes,0);
+      assert.ok(!prompt.includes(fresh));
+      blind++;
+      return {impressions:files.map(({id})=>({id,detail:'看见不同色块'}))};
+    }
+    assert.equal(blind,4);
+    assert.ok(prompt.includes(fresh));
+    votes++;
+    const pick=n=>({id:match(n),reason:'离线样本第'+n+'张'});
+    return {idea:pick(2),benefit:pick(7),pitch:pick(4),violations:[],risk:'离线色块仅核验编号与顺序'};
+  }});
+  const {create,request,settled}=setup(t,engine);
+  const url=await create({brief:fresh});
+  await request(url,directorStart);
+  const [r]=(await settled(url)).rounds;
+  assert.equal(r.director.stage,'ready',r.director.error || r.error);
+  assert.deepEqual([draws,blind,votes],[10,4,4]);
+  assert.deepEqual(r.images.map(i=>i.title),concepts.slice(0,10));
+  assert.deepEqual(r.director.plan.rejected.map(c=>c.title),concepts.slice(10));
+  for (const [axis,n] of Object.entries({idea:2,benefit:7,pitch:4}))
+    assert.deepEqual(r.director.review.verdict[axis],{ids:[r.images[n-1].id],votes:4});
 });

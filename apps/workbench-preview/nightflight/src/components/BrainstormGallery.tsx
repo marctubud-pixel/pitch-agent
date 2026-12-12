@@ -1,14 +1,16 @@
 import { useState } from 'react';
+import { BrainstormDirector, directorStatus } from './BrainstormDirector';
 import BrainstormDelivery from './BrainstormDelivery';
 import type { Entry } from './brainstormArchive';
 import { BrainstormDialog, DownloadText } from './BrainstormDialog';
 import { code, maxParents, modes, note, type Session, type Piece, type Round } from './brainstormTypes';
 
 const states = { running:'生成中', pending:'排队中', stopped:'已停止', failed:'未完成', done:'完成', partial:'部分完成' };
-export function BrainstormGallery({ session:s, selected, select, busy, error, retry, favorite, adopt, edit }: {
+export function BrainstormGallery({ session:s, selected, select, busy, error, retry, review, favorite, adopt, edit }: {
   session:Session; selected:string[]; select:(ids:string[])=>void; busy:boolean; error:string;
-  retry:(round:Round,piece?:Piece)=>void; favorite:(ids:string[])=>void; adopt:(piece:Piece,round:Round)=>void; edit:()=>void
+  review:(round:Round)=>void; retry:(round:Round,piece?:Piece)=>void; favorite:(ids:string[])=>void; adopt:(piece:Piece,round:Round)=>void; edit:()=>void
 }) {
+  const [revealed,reveal]=useState('');
   const [roundId,view]=useState('latest'), [pure,blind]=useState(true);
   const [pair,compare]=useState<string[]>([]), [show,open]=useState<string[]>([]);
   const [zoom,enlarge]=useState(''), [info,explain]=useState(false);
@@ -43,11 +45,15 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
     </div>
   }
   const fmt=(ids:string[])=>ids.map(id=>{const v=get(id);return v?'#'+v.n+'　'+v.piece.title+'\n'+v.piece.idea:''}).join('\n\n');
-  const canRetry=['failed','stopped','partial'].includes(round.status);
+  const {director}=round;
+  const complete=done.length===10;
+  const showAdvice=revealed===round.id;
+  const canRetry=['failed','stopped','partial'].includes(round.status)&&!complete;
+  const canReview=director&&complete&&!director.review&&['failed','stopped'].includes(director.stage);
   return <section className="bs-gallery">
     <div className="bs-line bs-title">
       <div className="bs-row"><h1 title={s.title}>{s.title||'脑暴作品'}</h1>
-        <select aria-label="选择轮次" value={roundId} onChange={e=>view(e.target.value)}>
+        <select aria-label="选择轮次" value={roundId} onChange={e=>{reveal('');view(e.target.value)}}>
           <option value="latest">最新 · 第 {latest.number} 轮</option>
           {s.rounds.slice(0,-1).reverse().map(r=><option key={r.id} value={r.id}>第 {r.number} 轮</option>)}
           <option value="selected">已勾选 {selected.length}</option>
@@ -59,7 +65,7 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
     </div>
     <div className="bs-line bs-tabs">
       <div className="bs-tablist">{[['latest','本轮'],['selected','已勾选 '+selected.length],['favorites','候选收藏 '+s.favorites.length]].map(([key,t])=>
-        <button key={key} aria-pressed={roundId===key} onClick={()=>view(key)}>{t}</button>)}</div>
+        <button key={key} aria-pressed={roundId===key} onClick={()=>{reveal('');view(key)}}>{t}</button>)}</div>
       <div className="bs-row bs-tight">
         {!!pair.length&&<><button className="bs-outline" onClick={()=>pair.length===2?display(pair):compare([])}>
           {pair.length===2?'并排查看 ':'待对比 '}{pair.map(label).join(' / ')}</button><button onClick={()=>compare([])}>清除对比</button></>}
@@ -68,12 +74,19 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
       </div>
     </div>
     {!special&&<div className="bs-line bs-tools">
-      <small>{modes[round.mode]}　{states[round.status]}　{done.length} / 10
+      <small role="status">{modes[round.mode]}　{director?directorStatus(director,complete):states[round.status]}　{done.length} / 10
         {!!round.parentIds.length&&'　母图 '+round.parentIds.map(label).join('、')}</small>
-      <div className="bs-row">{canRetry&&!running&&<button className="bs-outline" disabled={busy} onClick={()=>retry(round)}>重试未完成项</button>}
+      <div className="bs-row">
+        {director?.review&&<button className="link-btn" aria-expanded={showAdvice} onClick={()=>reveal(showAdvice?'':round.id)}>
+          {showAdvice?'收起总监建议':'查看总监建议'}
+        </button>}
+        {canReview&&!running&&<button className="bs-outline" disabled={busy} onClick={()=>review(round)}>重新评审</button>}
+        {canRetry&&!running&&<button className="bs-outline" disabled={busy} onClick={()=>retry(round)}>重试未完成项</button>}
         <details><summary>本轮依据</summary><div className="bs-note">{note(round)}</div></details></div>
     </div>}
     {!special&&round.error&&<p className="bs-warning">{round.error}</p>}
+    {!special&&director?.error&&director.error!==round.error&&<p className="bs-warning" role="alert">{director.error}</p>}
+    {!special&&director&&<BrainstormDirector key={round.id} director={director} label={label} revealed={showAdvice}/>}
     <div className="bs-wall">
       {list.map(({piece:p,round:r,n})=><figure key={p.id} data-piece={p.id}>
         {p.status==='done'&&p.url?<button className="bs-image" aria-pressed={selected.includes(p.id)} aria-label={'查看 '+n}

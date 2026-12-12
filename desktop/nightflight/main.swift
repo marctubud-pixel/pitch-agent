@@ -41,7 +41,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/Applications/Codex.app/Contents/Resources:" + (env["PATH"] ?? "/usr/bin:/bin")
             env["ONEPITCH_TEXT_EXECUTABLE"] = Bundle.main.executablePath
-            let profiles = ["cn.onepitch.desktop.review": "Review", "cn.onepitch.desktop.brainstorm": "Brainstorm"]
+            let profiles = ["cn.onepitch.desktop.review": "Review", "cn.onepitch.desktop.brainstorm": "Brainstorm",
+                            "cn.onepitch.desktop.director": "Director"]
             let profile = profiles[Bundle.main.bundleIdentifier ?? ""] ?? "Desktop"
             env["NIGHTFLIGHT_PORT"] = "0"
             env["NIGHTFLIGHT_DATA"] = NSHomeDirectory()+"/Library/Application Support/OnePitch/"+profile+"/projects"

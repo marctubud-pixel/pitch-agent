@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {crc32,deflateSync} from 'node:zlib';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -170,6 +171,84 @@ if (action==='profile') {
   const result=await engine.draw({...input,brief:'横版海报',uploads:items.slice(0,1),dir,concept});
   assert.deepEqual(result,png);
   assert.deepEqual(await engine.photoScene({target:'kv',scene:'rail',dir}),png);
+});
+
+test('离线桌面评审八次独立送入十张不同原图，匿名清单、首读和像素次序一致',async t=>{
+  const {dir}=await fixture(t);
+  const desktop=join(dir,'jury.cjs');
+  const log=join(dir,'requests.jsonl');
+  const images=files(10,'original-');
+  const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b};
+  for (const [i,image] of images.entries()) {
+    // Give each 1×1 PNG a different luminance so the JPEGs remain distinguishable.
+    const data=Buffer.concat([Buffer.from('IDAT'),deflateSync(Buffer.from([0,i*25,i*25,i*25]))]);
+    image.path=join(dir,'原件文件名'+i+'.png');
+    image.idea='策划建议';
+    image.sha256='原稿摘要'+i;
+    await writeFile(image.path,Buffer.concat([png.subarray(0,33),u32(data.length-4),data,u32(crc32(data)),png.subarray(-12)]));
+  }
+  await writeFile(desktop,`#!${process.execPath}
+const fs=require('node:fs');
+const [mode,action]=process.argv.slice(2);
+if(action==='profile') {
+  console.log(JSON.stringify({model:'offline',host:'fixture.invalid'}));
+} else {
+  if(action!=='completion'||mode!=='--vision-model') process.exit(2);
+  const {body}=JSON.parse(fs.readFileSync(0));
+  const id=require('node:crypto').randomUUID();
+  fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({id,body})+'\\n');
+  const schema=JSON.parse(body.messages[0].content.split('\\n').at(-1)).properties;
+  const urls=body.messages[1].content.slice(1).map(part=>part.image_url.url);
+  const ids=schema.impressions?.items.properties.id.enum ?? schema.pitch.properties.id.enum;
+  const vote={id:ids[urls.indexOf([...urls].sort()[0])],reason:'同一色块'};
+  const result=schema.impressions
+    ? {impressions:ids.map(code=>({id:code,detail:'首读'+id}))}
+    : {idea:vote,benefit:vote,pitch:vote,risk:'缩小复核明度差异',violations:[]};
+  console.log(JSON.stringify({model:'offline',id,choices:[{message:{content:JSON.stringify(result)}}]}));
+}`,{mode:0o700});
+  process.env.ONEPITCH_TEXT_EXECUTABLE=desktop;
+  const {verdict,receipts}=await createBrainstormEngine().review({...input,dir,images,history:'上轮入选'});
+  const requests=(await readFile(log,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.equal(requests.length,8);
+  assert.deepEqual(receipts.map(r=>r.requestId),requests.map(r=>r.id));
+  assert.ok(receipts.every(r=>r.model==='offline' && r.images===10 && r.inputPacketHash.length===64));
+  assert.doesNotMatch(JSON.stringify(receipts),/原件文件名|策划建议|冬日茶饮|image_url|base64/);
+  assert.equal(new Set(requests.map(r=>r.id)).size,8);
+  const views=[];
+  for(const [i,{body}] of requests.entries()) {
+    assert.deepEqual(body.messages.map(m=>m.role),['system','user']);
+    const [system,user]=body.messages;
+    const schema=JSON.parse(system.content.split('\n').at(-1)).properties;
+    const [text,...parts]=user.content;
+    assert.equal(text.type,'text');
+    assert.doesNotMatch(JSON.stringify(body),/original-|原件文件名|原稿摘要|策划建议|上轮入选|nightflight-brainstorm-model-/);
+    assert.equal(parts.length,10);
+    const urls=parts.map(part=>{
+      assert.equal(part.type,'image_url');
+      assert.match(part.image_url.url,/^data:image\/jpeg;base64,\/9j\//);
+      return part.image_url.url;
+    });
+    assert.equal(new Set(urls).size,10);
+    const manifest=JSON.parse(text.text.split('本次附件清单 ').at(-1));
+    const ids=manifest.map(f=>f.id);
+    assert.equal(new Set(ids).size,10);
+    assert.deepEqual(manifest,ids.map((id,j)=>({image:j+1,role:'匿名作品',id})));
+    if(i<4) {
+      assert.deepEqual(schema.impressions.items.properties.id.enum,ids);
+      assert.doesNotMatch(text.text,/冬日茶饮推广|一口看见春天|首读|主推/);
+      views.push({ids,urls});
+    } else {
+      assert.deepEqual({ids,urls},views[i-4]);
+      for(const axis of ['idea','benefit','pitch']) assert.deepEqual(schema[axis].properties.id.enum,[...ids,null]);
+      assert.match(text.text,/冬日茶饮推广/);
+      assert.match(text.text,/一口看见春天/);
+      assert.deepEqual(requests.filter(r=>text.text.includes('首读'+r.id)).map(r=>r.id),[requests[i-4].id]);
+    }
+  }
+  assert.equal(new Set(views.flatMap(v=>v.urls)).size,10);
+  assert.equal(new Set(views.map(v=>v.urls.join(','))).size,4);
+  assert.equal(verdict.pitch.votes,4);
+  assert.ok(images.some(image=>image.id===verdict.pitch.ids[0]));
 });
 
 test('离线 Codex 适配器使用隔离的视觉请求，原生生图缺文字时按会话验收唯一 PNG',async t=>{

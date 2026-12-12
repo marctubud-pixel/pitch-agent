@@ -5,6 +5,8 @@ import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {codexFactory, ownGeneratedImage} from './codex-runner.mjs';
 import {desktopImageProvider, desktopTextProvider} from './desktop-text.mjs';
+import {directConcepts} from './brainstorm-director.mjs';
+import {reviewArtwork} from './brainstorm-jury.mjs';
 import {pythonBinary} from './runtime-dependencies.mjs';
 
 const run = promisify(execFile);
@@ -99,7 +101,18 @@ for source, destination in zip(sys.argv[2::2], sys.argv[3::2]):
   }));
 }
 
-async function executeModel({dir,signal,prompt,files,outputSchema,imageSize}) {
+// Retain only the identities needed to inspect a completed director pass.
+// Provider packets can contain local paths, secrets and original artwork.
+function recordCall(receipts,result,request) {
+  if (!receipts) return;
+  const {threadId,model,inputPacketHash}=result;
+  const receipt={runId:request.runId,images:request.images.length,inputPacketHash};
+  if (typeof threadId==='string') receipt.requestId=threadId.slice(0,160);
+  if (typeof model==='string') receipt.model=model.slice(0,120);
+  receipts.push(receipt);
+}
+
+async function executeModel({dir,signal,prompt,files,outputSchema,imageSize,receipts}) {
   const generate = !outputSchema;
   const root = await realpath(dir);
   const images = await prepareImages(root,files,generate,signal);
@@ -109,6 +122,7 @@ async function executeModel({dir,signal,prompt,files,outputSchema,imageSize}) {
   if (desktop) {
     const provider = generate ? desktopImageProvider(desktop,root,signal) : await desktopTextProvider(desktop,signal);
     const response = await provider.execute(request);
+    recordCall(receipts,response,request);
     return generate ? response.original.bytes : response.parsedOutput;
   }
 
@@ -127,6 +141,7 @@ async function executeModel({dir,signal,prompt,files,outputSchema,imageSize}) {
     }
     result = error.receipt;
   }
+  recordCall(receipts,result,request);
   return generate ? (await ownGeneratedImage(result,home)).bytes : result.parsedOutput;
 }
 
@@ -231,10 +246,10 @@ function validateConcepts(results,schema,parents,refs) {
 }
 
 export function createBrainstormEngine({execute=executeModel}={}) {
-  async function call({dir,signal},files,lines,outputSchema,imageSize) {
+  async function call({dir,signal,receipts},files,lines,outputSchema,imageSize) {
     signal?.throwIfAborted();
     const prompt = [...lines,guard,'本次附件清单 '+JSON.stringify(manifest(files,!outputSchema))].join('\n');
-    const result = await execute({dir,signal,prompt,files,outputSchema,imageSize});
+    const result = await execute({dir,signal,prompt,files,outputSchema,imageSize,...(receipts?{receipts}:{})});
     signal?.throwIfAborted();
     return result;
   }
@@ -271,6 +286,29 @@ export function createBrainstormEngine({execute=executeModel}={}) {
       JSON.stringify({brief:limited(brief,24000),seed,roundNumber}),
     ],schema);
     return validateConcepts(result?.concepts,schema,parents,refs);
+  }
+
+  async function direct(input) {
+    const {brief,seed,target,mode,roundNumber=1}=input;
+    const parents=mode==='free'?[]:labels(input.parents || [],'p');
+    const refs=labels(input.refs || [],'g');
+    const schema=conceptsSchema(mode,parents,refs);
+    const files=sources({...input,parents,refs});
+    const receipts=[];
+    const result=await directConcepts({
+      ask:(lines,output)=>call({...input,receipts},files,lines,output),
+      rules:[choice(targetRules,target),mode==='free'?'自由发散，不使用母图，所有 parentIds 为空。':choice(modeRules,mode),borrow],
+      context:{brief,seed,roundNumber},fields:schema.properties.concepts.items.properties,parents,refs,
+      validate:rows=>validateConcepts(rows,schema,parents,refs),
+    });
+    result.plan.receipts=receipts;
+    return result;
+  }
+
+  async function review(input) {
+    const receipts=[];
+    const result=await reviewArtwork(input,(task,...args)=>call({...task,receipts},...args));
+    return {...result,receipts};
   }
 
   async function draw(input) {
@@ -312,5 +350,5 @@ export function createBrainstormEngine({execute=executeModel}={}) {
     return call(input,[],lines,undefined,'1536x1024');
   }
 
-  return {recommend,plan,draw,photoScene};
+  return {recommend,plan,direct,draw,review,photoScene};
 }

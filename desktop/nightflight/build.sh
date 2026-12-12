@@ -4,7 +4,7 @@ source_dir=$(cd "$(dirname "$0")" && pwd)
 repo=${1:?请提供含有已构建工作台的仓库目录}
 app=${2:?请提供新的 .app 输出路径}
 profile=${3:-desktop}
-case "$profile" in desktop|review|brainstorm) ;; *) echo "数据配置只能是 desktop、review 或 brainstorm" >&2; exit 1 ;; esac
+case "$profile" in desktop|review|brainstorm|director) ;; *) echo "数据配置只能是 desktop、review、brainstorm 或 director" >&2; exit 1 ;; esac
 test ! -e "$app"
 test -f "$repo/apps/workbench-preview/dist/nightflight/index.html"
 contents="$app/Contents"

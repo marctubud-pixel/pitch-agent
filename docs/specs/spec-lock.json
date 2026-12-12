@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "baselineVersion": "1.173.1",
-  "registrySha256": "e743343f099d1939215fe3d59c4e4f158b2071bf6ecc2d17c327efcd8dea8963",
+  "baselineVersion": "1.174.0",
+  "registrySha256": "b27b1ca85af83732bff26a60d7831c0f5cd61001f24cd9d7866991db621d69c7",
   "entries": {
     "agent.proposal-director": {
       "version": "2.0.0",
@@ -524,10 +524,10 @@
       }
     },
     "contract.nightflight-runtime": {
-      "version": "1.97.1",
+      "version": "1.98.0",
       "lifecycle": "current",
       "files": {
-        "docs/specs/nightflight-runtime.md": "742e1508e073fe8742b57cd37fce56e31d10bba32f0773b7b8804df66ab94099"
+        "docs/specs/nightflight-runtime.md": "68985f52e0c804b2d265d84cf8458fba017db8b1cb426d634acbe10ef090dadc"
       }
     },
     "contract.nightflight-final-reader": {

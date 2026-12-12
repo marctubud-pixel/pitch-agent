@@ -13,7 +13,27 @@ export interface Piece {
   status:'pending'|'running'|'done'|'failed'|'stopped'; url?:string; error?:string
 }
 export interface Draft {brief:string; seed:string; target:Target; refs:Reference[]}
+type Vote = {id:string|null; reason:string};
+type Evidence = {id:string; detail:string};
+type Verdict = {ids:string[]; votes:number; blockedIds?:string[]};
+export interface Director {
+  version:'2.3';
+  stage:'planning'|'drawing'|'reviewing'|'ready'|'failed'|'stopped';
+  plan?:{
+    benefit:string; features:string[]; conventions:string; referenceCount:number;
+    shortlist:{id:string; reason:string}[]; rejected?:{title:string; reason:string}[]
+  };
+  review?:{
+    ballots:{
+      role:string; impressions:Evidence[]; violations?:Evidence[];
+      idea:Vote; benefit:Vote; pitch:Vote; risk:string
+    }[];
+    verdict:{idea:Verdict; benefit:Verdict; pitch:Verdict}
+  };
+  error?:string
+}
 export interface Round extends Draft {
+  director?:Director;
   id:string; number:number; mode:Mode; parentIds:string[]; images:Piece[];
   status:'running'|'done'|'partial'|'failed'|'stopped'; error?:string
 }
