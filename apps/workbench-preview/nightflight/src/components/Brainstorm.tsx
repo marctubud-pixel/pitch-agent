@@ -10,6 +10,7 @@ import { BrainstormDialog, DownloadText } from './BrainstormDialog';
 import { BrainstormGallery } from './BrainstormGallery';
 import References from './BrainstormReferences';
 import './Brainstorm.css';
+import PhotoStudio from './PhotoStudio';
 
 interface Props {
   initialBrief:string; initialFiles:File[]; initialTarget?:Target;
@@ -136,6 +137,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   useEffect(()=>()=>finding?.abort(),[finding]);
   const [error,fail]=useState(''),[success,say]=useState(''),[dirty,mark]=useState(false);
   const [pollError,warn]=useState('');
+  const [photo,openPhoto]=useState(false);
   const revision=useRef(0), root=useRef<HTMLDivElement>(null);
   const rounds=s?.rounds||[], active=rounds.find(r=>r.status==='running');
   const completed=active?.images.filter(p=>p.status==='done').length;
@@ -290,12 +292,14 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
     <header className="topbar">
       <div className="topbar-left"><Logo onClick={()=>leave(onBack)}/></div>
       <div className="topbar-right">
+        <button className="btn" disabled={freeze} onClick={()=>openPhoto(true)}>摄影样机</button>
         <button className="btn" disabled={busy||!!finding} onClick={()=>void task(async()=>{
           list((await api<{sessions:Summary[]}>(B)).sessions);
         })}><Icon name="log"/>会话历史</button>
         <SessionMenu disabled={busy||!!finding} back={()=>leave(onBack)} create={()=>leave(()=>load())}/>
       </div>
     </header>
+    {photo&&<PhotoStudio close={()=>openPhoto(false)} initial={draft.target}/>}
     {setup||!s?<main className="entry bs-setup">
       <div className="entry-box">
         {!!rounds.length&&<div className="bs-line">

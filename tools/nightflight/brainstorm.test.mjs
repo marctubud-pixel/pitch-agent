@@ -315,3 +315,50 @@ test('identical files never count as ten works, including retries after restart'
   assert.equal(new Set(final.images.map(x=>x.sha256)).size,10);
   assert.equal(final.images[0].url,r.images[0].url);
 });
+
+const photoPath = base+'/photo-scene';
+const photoInput = {target:'kv',scene:'rail',description:'  黄昏的侧光  ',confirm:true};
+test('摄影底图仅接受确认过的目标、场景和补充说明，无需原稿和简报', async t => {
+  const calls=[];
+  const {request,root}=setup(t,{async photoScene(options){calls.push(options);return png;}});
+  await request(photoPath,undefined,405);
+  await request(photoPath,photoInput,403,'https://other.invalid');
+  for(const change of [
+    {confirm:undefined},{confirm:false},{confirm:'yes'}, {target:'other'},
+    {scene:'carry'}, {target:'packaging'}, {scene:'__proto__'}, {scene:['rail']},
+    {description:'a'.repeat(241)}, {description:1}, {brief:'原始简报'}, {uploads:[upload('原图.png',png)]},
+  ]) await request(photoPath,{...photoInput,...change},400);
+  assert.equal(calls.length,0);
+  assert.deepEqual(await request(photoPath,photoInput),{dataUrl:'data:image/png;base64,'+png.toString('base64')});
+  assert.equal(calls.length,1);
+  const {dir,signal,...payload}=calls[0];
+  assert.deepEqual(payload,{target:'kv',scene:'rail',description:'黄昏的侧光'});
+  assert.deepEqual((await request()).sessions,[]);
+  assert.deepEqual(readdirSync(join(root,'brainstorm')),[]);
+});
+
+test('摄影底图并发受限，错误不泄漏且不重试，关闭工作台会丢弃迟到的底图', async t=>{
+  let calls=0;
+  const started=Promise.withResolvers(),finish=Promise.withResolvers();
+  const {request,root,close}=setup(t,{async photoScene({signal}){
+    calls++;
+    if(calls===1) throw Error('secret sk-12345 /private/temp');
+    if(calls===2) return Buffer.from('invalid');
+    if(calls>3) return png;
+    started.resolve(signal);
+    return finish.promise;
+  }});
+  const failed=await request(photoPath,photoInput,502);
+  assert.doesNotMatch(failed.error,/secret|sk-|private/);
+  assert.equal(calls,1);
+  await request(photoPath,photoInput,502);
+  const pending=request(photoPath,photoInput,499);
+  const signal=await started.promise;
+  await request(photoPath,{target:'packaging',scene:'carry',confirm:true},409);
+  close();
+  assert.equal(signal.aborted,true);
+  finish.resolve(png);
+  assert.match((await pending).error,/取消/);
+  assert.equal(calls,3);
+  assert.deepEqual(readdirSync(join(root,'brainstorm')),[]);
+});

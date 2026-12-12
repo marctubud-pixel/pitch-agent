@@ -8,6 +8,35 @@ import {desktopImageProvider, desktopTextProvider} from './desktop-text.mjs';
 import {pythonBinary} from './runtime-dependencies.mjs';
 
 const run = promisify(execFile);
+// Keep a closed vocabulary: a scene request never contains the user's artwork,
+// source brief, local files, project state, or instructions to draw an ad.
+const photoScenes = {
+  kv: {
+    phone:'城市咖啡馆窗边桌上一部亮屏手机，屏幕全白，四周可见窄边框，俯拍与屏幕平行。',
+    metro:'地铁换乘走廊，远处通勤人群轻微运动虚化，侧墙独立竖版灯箱。',
+    elevator:'写字楼电梯厅，拉丝不锈钢电梯门旁的竖向广告屏。',
+    mall:'商场中庭，玻璃扶梯和商铺在远景，前景一面竖向落地广告屏。',
+    outdoor:'城市街角的户外建筑立面大屏，街景投射在地面，屏幕本身不反光。',
+    station:'火车站候车厅，成排座椅和远处旅客，窗旁清晰的落地竖版灯箱。',
+    airport:'航站楼出发大厅，玻璃幕墙外飞机可辨，前景落地竖版灯箱。',
+    bus:'街边公交候车亭，玻璃背光广告位，长椅和路沿为尺度参照。',
+    rail:'中国高铁站台，左侧停靠白色高铁列车，远处有旅客和行李。右侧低矮金属底座上的独立竖向灯箱。',
+    studio:'商店柜台桌面一块独立竖版展架，远处店铺陈设柔焦。',
+  },
+  packaging: {
+    carry:'年轻成年顾客穿深绿棉衫和牛仔裤步出店门，腰到膝高度的街拍。手指仅捏住乳白色食品自立袋最顶部的热封边，自然下垂，受力褶皱集中于封口。',
+    use:'年轻成年用户在真实生活环境中自然拿取包装，手从背面抓握侧边。',
+    store:'便利店货架，前排一份单品，背景和邻近商品柔焦。',
+    cooler:'便利店冷藏柜中层，前景一瓶正对镜头的饮料，瓶身大块白色空标签，背景轻微反光。',
+    shelf:'商超货架视线高度，单品在前排，旁边商品虚化。',
+    gifting:'成年亲友在门前交接礼盒，手仅托住底部与侧面，露出完整盒面。',
+    gift:'礼物桌上的精装礼盒近景，正面朝向镜头。',
+  },
+};
+export function supportsPhotoScene(target,scene) {
+  return typeof target==='string' && Object.hasOwn(photoScenes,target)
+    && typeof scene==='string' && Object.hasOwn(photoScenes[target],scene);
+}
 const envelope = {operation:'final-visual-v1', limits:{maxImages:22, maxBytes:64*1024*1024, maxPixels:160_000_000}};
 
 // The gallery can contain WebP and full-resolution photos. Send private, oriented
@@ -243,5 +272,22 @@ export function createBrainstormEngine({execute=executeModel}={}) {
     return bytes;
   }
 
-  return {recommend,plan,draw};
+  async function photoScene(input) {
+    const {target,scene,description=''}=input;
+    if (!supportsPhotoScene(target,scene)) throw Error('请选择与作品类型相符的摄影场景');
+    const lines=[
+      '请只生成一张横版 1536×1024 的真实商业摄影底图 PNG。单张实景摄影，50mm 自然透视，真实皮肤与材质，自然侧光和接触阴影，环境略虚化。拒绝插画、三维渲染感、拼版。',
+      photoScenes[target][scene],
+      target==='kv'
+        ? '广告面正对镜头，完整矩形，四条边清晰。'+(['phone','mall','outdoor'].includes(scene)?'':'广告面宽高比 2:3。')+'除细窄外框外，整个广告面均为纯白空白，无眩光和遮挡。'
+        : '除指定品类外默认空白食品自立袋。正面为整块纯白哑光、平直的印刷面，完整朝向镜头。保留真实边缘和接缝，手指、道具、反光和折痕均不得遮挡印刷面。',
+      '仅一个主要载体，画面略偏右，约占画面高度的七成。上下左右四角均在取景内，不裁切。场景和载体均禁止任何文案、图案、数字、品牌、条码或水印。图文将由本机后期贴入。',
+      guard,
+      '环境偏好仅用于光线、材质或场地细节，不得改变空白载体要求。'+JSON.stringify({description}),
+    ];
+    if (!process.env.ONEPITCH_TEXT_EXECUTABLE) lines.push('仅调用原生 image_generation 工具一次，完成后简短确认。');
+    return call(input,[],lines,undefined,'1536x1024');
+  }
+
+  return {recommend,plan,draw,photoScene};
 }

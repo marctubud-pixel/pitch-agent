@@ -91,3 +91,18 @@ describe('脑暴本地交付',()=>{
     expect(()=>zipWriter().finish()).toThrow();
   });
 });
+
+it('摄影稿只替换当前作品对应版位，不会跟着小组的常规勾选复制给别的稿件',()=>{
+  const rows=['11','12'].map(n=>({n,ext:'png',piece:{title:'回家',idea:'中秋'},round:{id:'r',target:'kv',brief:'中秋出行'}})) as Source[];
+  const attached={11:{rail:{width:1536,height:1024} as import('../nightflight/src/components/photoPrint').PhotoProof}};
+  const out=deliveryPlan(rows,[],{},attached);
+  expect(out[0].outputs.filter(o=>o.scene==='rail')).toHaveLength(1);
+  expect(out[1].outputs.every(o=>!o.photo)).toBe(true);
+  expect(filenames(rows[0],out[0].outputs)).toContain('11/摄影样机-高铁站台-1536×1024.png');
+  const key=out[0].key;
+  const photosOnly=deliveryPlan(rows,[],{[key]:{picks:[]}},attached);
+  expect(photosOnly[0].outputs).toHaveLength(1);
+  expect(photosOnly[1].outputs).toHaveLength(0);
+  expect(photosOnly[0].picks).toEqual([]);
+  expect(deliveryPlan(rows,[],{[key]:{profile:'brand'}},attached)[0].outputs.every(o=>!o.photo)).toBe(true);
+});

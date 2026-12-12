@@ -5,10 +5,11 @@ import { renderDesign,sceneNames,type Scene } from './brainstormCanvas';
 import {
   buildDelivery, dimensions, duplicates, finishes, formatMB, localAsset, maxCount, outputLabel,
   presets, readSources, sizeError, withImage, deliveryPlan, planError, profileOptions, sceneProfiles,
-  type Choices,type Profile,
+  type Choices,type Profile,type Photos,
   type Entry, type Finish, type Output, type Source
 } from './brainstormArchive';
 import './BrainstormDelivery.css';
+import PhotoStudio from './PhotoStudio';
 
 function thumb(url?:string){
   try{return localAsset(url||'')}catch{return undefined}
@@ -21,7 +22,11 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
   const [failed,fail]=useState(''),[attempt,refresh]=useState(0);
   const [sizes,setSizes]=useState(defaults);
   const [choices,configure]=useState<Choices>({});
-  const plan=useMemo(()=>deliveryPlan(chosen,sizes,choices),[chosen,sizes,choices]);
+  const [studio,openStudio]=useState(false);
+  const [closing,confirmClose]=useState(false);
+  const [downloaded,markDownload]=useState(false);
+  const [photos,attach]=useState<Photos>({});
+  const plan=useMemo(()=>deliveryPlan(chosen,sizes,choices,photos),[chosen,sizes,choices,photos]);
   const [width,W]=useState(''),[height,H]=useState('');
   const [format,setFormat]=useState<Finish>('tone');
   const [selected,focus]=useState(entries[0]?.n);
@@ -60,13 +65,16 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
     const node=canvas.current;
     if(!node||!source)return;
     let alive=true;
-    withImage(source.blob,img=>{
+    withImage(active?.photo?.blob??source.blob,img=>{
       if(!alive)return;
       // Render detached, just like the ZIP, so surrounding styles and font
       // metrics cannot change the preview.
       const proof=document.createElement('canvas');
       try{
-        describe(renderDesign(proof,img,active||source,active?format:'mat',source)||'');
+        if(active?.photo){
+          proof.width=img.naturalWidth;proof.height=img.naturalHeight;
+          proof.getContext('2d')!.drawImage(img,0,0);
+        }else describe(renderDesign(proof,img,active||source,active?format:'mat',source)||'');
         node.width=proof.width;node.height=proof.height;
         const g=node.getContext('2d',{alpha:false});
         if(!g)throw Error('无法预览，请缩小尺寸。');
@@ -77,7 +85,7 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
   },[source,active,format]);
   useEffect(()=>()=>controller.current?.abort(),[]);
   useEffect(()=>()=>{if(download)URL.revokeObjectURL(download.url)},[download]);
-  function invalidate(){ready(undefined);if(inputs.length)fail('')}
+  function invalidate(){markDownload(false);ready(undefined);if(inputs.length)fail('')}
   function toggle(output:Output){
     const name=outputLabel(output);
     if(sizes.some(o=>outputLabel(o)===name)){
@@ -94,13 +102,19 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
   }
   function toggleScene(scene:Scene){
     if(!current)return;
-    const {key,selected}=current;
+    const {key,picks:selected}=current;
     const off=selected.includes(scene);
     const picks=off?selected.filter(x=>x!==scene):[...selected,scene];
     configure({...choices,[key]:{...choices[key],picks}});
     if(!off)show(sceneNames[scene]);
     else if(active?.scene===scene)show('');
     invalidate();
+  }
+  function drop(scene:Scene){
+    if(!source||!current)return;
+    const other={...photos[source.n]};
+    delete other[scene];attach({...photos,[source.n]:other});
+    show('');invalidate();
   }
   function add(){
     if(invalid)return;
@@ -115,12 +129,15 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
     const request=new AbortController();controller.current=request;
     count(0);invalidate();
     try {
-      const blob=await buildDelivery(inputs,sizes,format,request.signal,count,choices);
+      const blob=await buildDelivery(inputs,sizes,format,request.signal,count,choices,photos);
       if(!request.signal.aborted)ready({url:URL.createObjectURL(blob),size:blob.size});
     }catch(e){if(!request.signal.aborted)fail(message(e))}
     finally{controller.current=undefined;count(null)}
   }
-  function dismiss(){controller.current?.abort();close()}
+  function dismiss(){
+    if(!downloaded&&Object.values(photos).some(m=>Object.keys(m).length)){confirmClose(true);return}
+    controller.current?.abort();close();
+  }
   function option(o:Output,text:string){
     return <label key={outputLabel(o)}><input type="checkbox" checked={outputs.some(v=>outputLabel(v)===outputLabel(o))} onChange={()=>toggle(o)}/>
       <span>{text}</span><small>{dimensions(o)}</small></label>;
@@ -139,7 +156,7 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
             <button key={name} aria-pressed={label===name} onClick={()=>show(name)}>{name}</button>)}
         </div>
         <p className="bs-muted">
-          {active?.scene?(source?.round.target==='packaging'?
+          {active?.photo?'已用原稿贴合。交付包保留这张摄影样机及原图校验值。':active?.scene?(source?.round.target==='packaging'?
             '包装为本地合成示意。多件或复杂背景请检查轮廓，建议使用单品透明底图。':
             '投放效果为本地合成示意，保留原画面。'):
             active&&format==='proposal'?layout.startsWith('纸白')?'图文空间有限，已用纸白留边保留原图，详见创意说明。':
@@ -159,7 +176,7 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
             <label><input type="checkbox" aria-label={'打包作品 '+entry.n} checked={on} disabled={!on&&chosen.length>=maxCount}
               onChange={()=>{
                 choose(on?chosen.filter(e=>e!==entry):entries.filter(e=>chosen.includes(e)||e===entry));
-                if(!on)focus(entry.n);
+                if(!on)focus(entry.n);invalidate();
               }}/>{entry.n}</label>
           </div>
         })}</div>
@@ -175,7 +192,7 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
           <div className="bd-scenelist">
             {[...new Set([...current.recommended,...current.available])].map(key=>
               <label key={key}>
-                <input type="checkbox" checked={current.selected.includes(key)} onChange={()=>toggleScene(key)}/>
+                <input type="checkbox" checked={current.picks.includes(key)} onChange={()=>toggleScene(key)}/>
                 <span>{sceneNames[key]}</span>
               </label>)}
           </div>
@@ -183,6 +200,17 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
             <span>{group.length===chosen.length?'应用到已选 '+group.length+' 张':'仅应用到 '+group.map(g=>g.n).join('、')+' 号'}</span>
             {choices[current.key]?.picks&&<button className="link-btn" onClick={()=>changeProfile(choices[current.key]?.profile||'')}>恢复推荐</button>}
           </div>
+        </section>}
+        {source&&current&&current.available.length>0&&<section className="pf-photos">
+          <div className="bs-line">
+            <button className="bs-outline" onClick={()=>openStudio(true)}>摄影样机</button>
+            <small>仅对 {source.n} 号贴合原稿</small>
+          </div>
+          {outputs.some(o=>o.photo)&&<small>已替换同一场景的示意图，取消示意图仍会保留摄影稿。</small>}
+          {outputs.filter(o=>o.photo).map(o=><div key={outputLabel(o)} className="bs-line">
+            <button className="link-btn" onClick={()=>show(outputLabel(o))}>{outputLabel(o)}</button>
+            <button className="link-btn" onClick={()=>drop(o.scene!)}>移除摄影稿</button>
+          </div>)}
         </section>}
         <h3>尺寸适配</h3>
         <div className="bd-sizes">
@@ -197,7 +225,7 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
         {unsafe&&<small>{invalid||'请点击「添加尺寸」或清空输入。'}</small>}
         <div className="bs-toggle">{(Object.keys(finishes) as Finish[]).map(f=>
           <button key={f} aria-pressed={f===format} onClick={()=>{invalidate();setFormat(f);if(!active||active.scene)show(sizes.length?outputLabel(sizes[0]):'原图')}}>{finishes[f]}</button>)}</div>
-        <p className="bs-muted">只在本机排版与合成，不调用 AI 重绘。每包附创意说明和校验清单，不附完整简报或参考图库。</p>
+        <p className="bs-muted">打包在本机完成，不调用模型。每包附创意说明和校验清单，不附完整简报或参考图库。</p>
       </fieldset>
     </div>
     <div className="bd-bottom bs-line">
@@ -206,8 +234,22 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
         {download&&<small>　已打包 {formatMB(download.size)}</small>}</div>
       {failed&&!inputs.length?<button className="bs-outline" onClick={()=>refresh(n=>n+1)}>重新读取</button>:
         running?<button className="bs-outline" onClick={()=>controller.current?.abort()}>中止打包</button>:
-        download?<a className="btn btn-dark" href={download.url} download={'夜航-交付-'+chosen.map(v=>v.n).join('-')+'.zip'}>下载 ZIP</a>:
+        download?<a className="btn btn-dark" href={download.url} onClick={()=>markDownload(true)} download={'夜航-交付-'+chosen.map(v=>v.n).join('-')+'.zip'}>下载 ZIP</a>:
         <button className="btn btn-dark" disabled={blocked} onClick={pack}>生成交付包</button>}
     </div>
+    {closing&&<BrainstormDialog title="摄影样机尚未下载" close={()=>confirmClose(false)}>
+      <div className="bs-pad"><p>关闭会清空本次贴合的摄影稿，原始作品会保留。</p>
+        <div className="bs-row"><button className="btn btn-dark" onClick={()=>confirmClose(false)}>返回打包</button>
+          <button className="bs-outline" onClick={()=>{controller.current?.abort();close()}}>放弃并关闭</button></div>
+      </div>
+    </BrainstormDialog>}
+    {studio&&source&&current&&<PhotoStudio initial={source.round.target} source={source} allowed={current.available}
+      approved={photos[source.n]}
+      suggested={view&&active?.scene?active.scene:
+        current.profile==='festival'&&current.recommended.includes('rail')?'rail':current.recommended[0]}
+      close={()=>openStudio(false)} add={(scene,result)=>{
+        attach({...photos,[source.n]:{...photos[source.n],[scene]:result}});
+        show('摄影 · '+sceneNames[scene]);invalidate();openStudio(false);
+      }}/>}
   </BrainstormDialog>;
 }

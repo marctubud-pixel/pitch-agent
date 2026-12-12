@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { readInputs } from './codex-runner.mjs';
 import { createBrainstormCatalog } from './brainstorm-catalog.mjs';
-import { createBrainstormEngine } from './brainstorm-engine.mjs';
+import { createBrainstormEngine, supportsPhotoScene } from './brainstorm-engine.mjs';
 
 const base = '/api/brainstorm';
 const mime = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
@@ -53,7 +53,7 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
   catalog = createBrainstormCatalog(), engine = createBrainstormEngine()}) {
   const home = join(root, 'brainstorm');
   const jobs = new Map(), editing = new Set(), requests = new Set();
-  let closed = false;
+  let closed = false, generatingPhoto = false;
   db.exec('CREATE TABLE IF NOT EXISTS brainstorm_sessions(id TEXT PRIMARY KEY, title TEXT, updatedAt TEXT, state TEXT)');
   const put = db.prepare('INSERT OR REPLACE INTO brainstorm_sessions VALUES (?, ?, ?, ?)');
   const get = db.prepare('SELECT state FROM brainstorm_sessions WHERE id=?');
@@ -157,6 +157,30 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
         locked:item.locked === true});
     }
     return refs;
+  }
+  async function photoScene(input,signal) {
+    check(input.confirm===true,'请确认生成一张 AI 摄影底图');
+    check(Object.keys(input).every(key=>['target','scene','description','confirm'].includes(key)),
+      '摄影底图只接受场景和补充说明，请勿提交原稿或完整简报');
+    const {target,scene}=input;
+    check(supportsPhotoScene(target,scene),'请选择与作品类型相符的摄影场景');
+    const description=field(input.description ?? '',240);
+    // One scene at a time per workbench, even across tabs. Keep the lock
+    // through cancellation until the provider actually finishes.
+    check(!generatingPhoto,'已有摄影底图正在生成，请稍后再试',409);
+    generatingPhoto=true;
+    let bytes;
+    try {
+      bytes=await temporary(dir=>engine.photoScene({target,scene,description,dir,signal}));
+    } catch (error) {
+      if (!signal.aborted) check(false,message(error),502);
+    } finally {
+      generatingPhoto=false;
+    }
+    check(!signal.aborted,'已取消生成摄影底图',499);
+    const format=imageType(bytes);
+    check(format && bytes.length<=24*1024*1024,'未得到可用的摄影底图',502);
+    return {dataUrl:'data:'+mime[format]+';base64,'+bytes.toString('base64')};
   }
   async function recommend(input, signal) {
     const {s,pictures} = await intake(input,signal);
@@ -354,6 +378,10 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
       if (!id) {
         if (read) return send(200,{sessions:list.all()});
         return send(201,{session:await create(input,controller.signal)});
+      }
+      if (id === 'photo-scene' && !operation) {
+        check(!read,'请提交摄影场景',405);
+        return send(200,await photoScene(input,controller.signal));
       }
       if (id === 'brief' && !operation) {
         check(!read, '请提交简报文件', 405);
