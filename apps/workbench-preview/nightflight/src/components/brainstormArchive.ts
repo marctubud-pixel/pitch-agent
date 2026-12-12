@@ -8,9 +8,22 @@ export type Source = Entry & { blob: Blob; hash: string; ext: string; width: num
 export type Size = { width: number; height: number };
 export const finishes = { tone:'边缘取色', mat:'纸白留边', cover:'居中裁切', proposal:'提案排版' };
 export type Finish = keyof typeof finishes;
-export type Output = Size & { scene?: Scene };
+import type {PhotoProof} from './photoPrint';
+export type Photos=Record<string,Partial<Record<Scene,PhotoProof>>>;
+// A ZIP covers only the revisions actually written to it. A different scene
+// profile or a partially selected batch can hide other attached proofs.
+export function pendingPhotos(photos:Photos,saved:WeakSet<PhotoProof>){
+  const pending:string[]=[];
+  for(const [n,byScene] of Object.entries(photos)){
+    for(const [scene,photo] of Object.entries(byScene)){
+      if(photo&&!saved.has(photo))pending.push(n+' 号 · '+sceneNames[scene as Scene]);
+    }
+  }
+  return pending;
+}
+export type Output = Size & { scene?: Scene; photo?:PhotoProof };
 export const dimensions = (s:Size) => s.width+'×'+s.height;
-export const outputLabel = (s:Output) => s.scene ? sceneNames[s.scene] : dimensions(s);
+export const outputLabel = (s:Output) => s.scene ? (s.photo?'摄影 · ':'')+sceneNames[s.scene] : dimensions(s);
 export const presets = [
   ['9:16',1080,1920], ['16:9',1920,1080], ['1:1',1080,1080],
   ['3:4',1080,1440], ['4:5',1080,1350], ['2:3',1024,1536], ['3:2',1536,1024],
@@ -22,7 +35,7 @@ export type Choices=Record<string,SceneChoice>;
 export const profileOptions={kv:['launch','festival','brand'],packaging:['beverage','youth','present','retail']} as const;
 export { sceneProfiles };
 const renderable=(key:string):key is Scene=>Object.hasOwn(sceneNames,key);
-export function deliveryPlan(entries:Entry[],sizes:Output[],choices:Choices) {
+export function deliveryPlan(entries:Entry[],sizes:Output[],choices:Choices,photos:Photos={}) {
   // Round snapshots survive changes to the live brief. A classification
   // override is scoped to this round and original subgroup only.
   const common=sizes.filter(s=>!s.scene);
@@ -36,9 +49,14 @@ export function deliveryPlan(entries:Entry[],sizes:Output[],choices:Choices) {
     const picked=manual?recommendScenes({...terms,profile:manual}):auto;
     const available=picked.available.filter(renderable);
     const recommended=picked.recommended.filter(renderable).filter(x=>available.includes(x));
-    const selected=(choice?.picks ?? recommended).filter(x=>available.includes(x));
-    const outputs:Output[]=[...common,...selected.map(scene=>({scene,width:1800,height:1200}))];
-    return {n,key,profile:picked.profile,label:picked.label,autoLabel:auto.label,reason:picked.reason,available,recommended,selected,outputs};
+    const attached=photos[n]??{};
+    const picks=(choice?.picks??recommended).filter(x=>available.includes(x));
+    const selected=[...new Set([...picks,...available.filter(x=>attached[x])])];
+    const outputs:Output[]=[...common,...selected.map(scene=>{
+      const photo=attached[scene];
+      return photo?{scene,photo,width:photo.width,height:photo.height}:{scene,width:1800,height:1200};
+    })];
+    return {n,key,profile:picked.profile,label:picked.label,autoLabel:auto.label,reason:picked.reason,available,recommended,picks,selected,outputs};
   });
 }
 export type DeliveryPlan=ReturnType<typeof deliveryPlan>;
@@ -83,7 +101,7 @@ export function duplicates(sources:Pick<Source,'hash'|'n'>[]) {
   for(const {hash,n} of sources)seen.set(hash,[...(seen.get(hash)??[]),n]);
   return [...seen.values()].filter(group=>group.length>1);
 }
-const digest=async(data:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),n=>n.toString(16).padStart(2,'0')).join('');
+export const digest=async(data:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),n=>n.toString(16).padStart(2,'0')).join('');
 export async function withImage<T>(blob:Blob, task:(img:HTMLImageElement)=>Promise<T>|T) {
   const url=URL.createObjectURL(blob);
   try{
@@ -115,11 +133,11 @@ export async function readSources(entries:Entry[],signal:AbortSignal){
   return sources;
 }
 
-export const disclaimer='原图逐字节保留。尺寸图为本地排版适配，样机为场景合成，均未调用 AI 重绘。样机仅供展示，不代表实际材质、尺寸或印刷成品。';
+export const disclaimer='原图逐字节保留。尺寸图为本地排版适配。摄影样机可用 AI 生成空白场景，原设计在本机贴合。样机仅供展示，不代表实际材质、尺寸或印刷成品。';
 export function filenames(source:Pick<Source,'n'|'ext'>,outputs:Output[]) {
   if(!/^\d+$/.test(source.n)||!['png','jpg','webp'].includes(source.ext))throw Error('原图编号或格式有误。');
   const prefix=source.n+'/';
-  return [prefix+'原图.'+source.ext,...outputs.map(item=>prefix+(item.scene?'样机-'+sceneNames[item.scene]:'尺寸')+'-'+dimensions(item)+'.png')];
+  return [prefix+'原图.'+source.ext,...outputs.map(item=>prefix+(item.scene?(item.photo?'摄影样机-':'样机-')+sceneNames[item.scene]:'尺寸')+'-'+dimensions(item)+'.png')];
 }
 const stripControls=(value:string)=>value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g,' ').trim();
 export function deliveryText(sources:Source[],plan:DeliveryPlan,finish:Finish) {
@@ -128,7 +146,7 @@ export function deliveryText(sources:Source[],plan:DeliveryPlan,finish:Finish) {
   return ['夜航　创意说明','',disclaimer,method,...warnings,'',...sources.flatMap((s,i)=>[
     s.n+'　'+stripControls(s.piece.title),'第 '+s.round.number+' 轮　'+targets[s.round.target]+'　原图 '+dimensions(s),
     stripControls(s.piece.idea),
-    ...(plan[i].selected.length?['样机　'+plan[i].label+'　'+plan[i].selected.map(k=>sceneNames[k]).join('、')]:[]),''
+    ...(plan[i].selected.length?['样机　'+plan[i].label+'　'+plan[i].outputs.filter(o=>o.scene).map(outputLabel).join('、')]:[]),''
   ])].join('\r\n');
 }
 export function zipWriter(){
@@ -157,11 +175,11 @@ export function zipWriter(){
   };
 }
 
-export async function buildDelivery(sources:Source[],sizes:Output[],finish:Finish,signal:AbortSignal,progress:(n:number)=>void,choices:Choices={}){
-  const plan=deliveryPlan(sources,sizes,choices);
+export async function buildDelivery(sources:Source[],sizes:Output[],finish:Finish,signal:AbortSignal,progress:(n:number)=>void,choices:Choices={},photos:Photos={}){
+  const plan=deliveryPlan(sources,sizes,choices,photos);
   const problem=planError(plan);
   if(problem)throw Error(problem);
-  const zip=zipWriter(),files=[];
+  const zip=zipWriter(),files=[],packed:PhotoProof[]=[];
   let completed=0;
   const canvas=document.createElement('canvas');
   try{
@@ -176,6 +194,20 @@ export async function buildDelivery(sources:Source[],sizes:Output[],finish:Finis
       await withImage(s.blob,async img=>{
         for(const [i,out] of outputs.entries()){
           signal.throwIfAborted();
+          if(out.photo&&out.scene){
+            // Freeze approved bytes. Do not re-render or contact the image service during export.
+            const {blob,sha256,record}=out.photo;
+            if(record.sourceSha256!==s.hash||record.target!==s.round.target)throw Error(s.n+' 原件已变化，请重新贴合。');
+            const data=await blob.arrayBuffer();
+            if(await digest(data)!==sha256)throw Error(s.n+' 摄影样机已变化，请重新贴合。');
+            signal.throwIfAborted();
+            zip.add(paths[i],new Uint8Array(data));
+            packed.push(out.photo);
+            files.push({path:paths[i],number:s.n,round:s.round.number,role:outputLabel(out),
+              width:out.width,height:out.height,sha256,sourceSha256:s.hash,projection:record});
+            progress(++completed);
+            continue;
+          }
           const layout=renderDesign(canvas,img,out,finish,s);
           const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('无法导出，请减小尺寸。')),'image/png'));
           const data=await blob.arrayBuffer();
@@ -190,6 +222,6 @@ export async function buildDelivery(sources:Source[],sizes:Output[],finish:Finis
     signal.throwIfAborted();
     zip.add('创意说明.txt',strToU8('\ufeff'+deliveryText(sources,plan,finish)));
     zip.add('manifest.json',strToU8(JSON.stringify({version:2,scenes:plan.map(({n,profile,selected})=>({number:n,profile,selected})),notes:disclaimer,duplicates:duplicates(sources),files},null,2)));
-    return zip.finish();
+    return {blob:zip.finish(),packed};
   }finally{canvas.width=canvas.height=1}
 }

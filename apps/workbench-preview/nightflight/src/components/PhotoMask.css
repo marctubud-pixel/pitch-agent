@@ -1,0 +1,19 @@
+.pf-mask {width:100%; margin:auto; min-width:0}
+.pf-mask-frame {margin:auto; position:relative; overflow:hidden; user-select:none}
+.pf-mask-frame>img,.pf-mask-frame>canvas {position:absolute; inset:0; width:100%; height:100%}
+.pf-mask-frame>canvas {touch-action:none; cursor:crosshair; opacity:.58}
+.pf-mask-frame>span {
+  position:absolute; box-sizing:border-box; aspect-ratio:1; border:1px solid white; border-radius:50%;
+  transform:translate(-50%,-50%); box-shadow:0 0 0 1px #161610b0; pointer-events:none; visibility:hidden
+}
+.pf-mask-frame>canvas:is(:hover,:active)+span {visibility:visible}
+.pf-mask-bar,.pf-mask-bar label,.pf-mask-bar>div {display:flex; align-items:center; justify-content:center; gap:6px}
+.pf-mask-bar {flex-wrap:wrap; gap:6px 15px; padding:9px 5px; background:#fff; font-size:13px}
+.bs .pf-mask-bar button:not(.logo) {font-size:13px; min-height:32px; padding:4px 9px}
+.bs .pf-mask .pf-mask-bar input[type=range] {width:100px; min-width:0; padding:0; border:none; accent-color:#282924; cursor:pointer}
+.pf-mask-bar output {font:12px var(--mono); min-width:6ch}
+@media(max-width:850px) {
+  .pf-stage:has(.pf-mask) {height:auto; min-height:45svh}
+  .pf-stage:has(.pf-mask) .pf-view {flex:1 0 auto}
+  .pf-mask-bar label {order:1; width:100%}
+}

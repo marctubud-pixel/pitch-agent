@@ -1,0 +1,56 @@
+.bs .pf-studio{width:min(1490px,97vw);height:min(920px,95svh);max-height:96svh;background:#fff;overflow:hidden}
+.pf-studio[open]{display:flex;flex-direction:column}
+.pf-studio>.bs-modal-head,.pf-bottom{flex:none}
+.pf-grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,29vw,415px);flex:1;min-height:0}
+.pf-stage{display:flex;flex-direction:column;background:#f3f2ee;gap:14px;min-height:0;padding:20px 25px}
+.pf-view{position:relative;flex:1;display:flex;align-items:center;justify-content:center;min-height:0;background:#e9e7e2;overflow:auto}
+.pf-view>img{position:absolute;inset:0}
+.pf-view>.pf-corners{margin:auto}
+.pf-stage p{margin:0;min-height:24px}
+.pf-tools{overflow:auto;border-left:1px solid var(--soft);padding:22px 24px}
+.pf-tools fieldset{min-width:0;border:0;padding:0;margin:0}
+.pf-tools .bs-line{margin-bottom:14px}
+.pf-tools .bs-toggle button:not(.logo){font-size:13px;min-height:29px;padding:5px 13px}
+.pf-tools .bs-row{gap:7px}
+.pf-tools .pf-rule{border-top:1px solid var(--soft);margin:21px 0 13px;padding-top:16px}
+.pf-tools button.link-btn{font-size:13px;padding:4px 0}
+.pf-tools select{width:auto;max-width:60%;font-size:13px}
+.pf-original{display:flex;align-items:center;gap:15px;font-size:14px;margin-bottom:12px}
+.bs .pf-original img{flex:none;width:99px;height:90px;background:#f5f4f1}
+.pf-original small{font:11px var(--mono)}
+.pf-generate{padding:12px;margin:14px 0 0;background:#f4f4ef}
+.pf-generate small{display:block;margin:8px 0}
+.pf-tools .pf-meta,.pf-save{font-size:13px;color:#51554a}
+.pf-save{display:inline-block;margin-top:14px}
+.pf-bottom{padding:12px 24px;border-top:1px solid var(--soft);min-height:66px}
+.pf-bottom a.btn{text-decoration:none;display:inline-flex;align-items:center}
+.pf-bottom a.btn.btn-dark{color:#fff}
+.pf-bottom>div:first-child{flex:1;min-width:175px}
+.pf-edit button.btn,.pf-bottom .btn{flex:none}
+.pf-studio button[disabled]{cursor:default}
+.bs .pf-studio input[hidden]{display:none}
+.bs .pf-photos{margin:15px 0 5px;padding-top:12px;border-top:1px solid var(--soft)}
+.pf-photos small{font-size:12px}.pf-photos .bs-row{gap:4px}
+@media(max-width:850px){
+ .pf-grid{display:block;overflow:auto}
+ .pf-stage{padding:10px 13px;gap:7px;height:50svh}
+ .pf-stage:has(.pf-corners){height:auto;min-height:45svh}
+ .pf-stage:has(.pf-corners) .pf-view{flex:1 0 auto}
+ .pf-tools{border:0;padding:12px 14px}
+ .pf-tools .pf-rule{margin-top:12px;padding-top:12px}
+ .pf-bottom{padding:10px 13px;gap:5px}
+ .pf-bottom .bs-row{flex:auto;justify-content:flex-end}
+ .pf-bottom>div:first-child,.pf-bottom small{font-size:12px}
+ .pf-studio .bs-modal-head{padding-block:7px}
+ .pf-studio .pf-bottom .btn{padding-inline:9px}
+}
+
+.pf-tools .bs-line>span,.pf-curve label{font-size:13px}
+.pf-curve{margin-top:16px}
+.pf-curve label{display:flex;gap:14px;align-items:center}
+.bs .pf-curve input[type=range]{flex:1;min-width:0;padding:0;border:none;accent-color:#282924;cursor:pointer}
+.pf-curve output{font:12px var(--mono);min-width:4ch}
+.pf-tools .bs-row{flex-wrap:wrap}
+@media(max-width:500px){
+  .pf-tools .bs-toggle button:not(.logo){padding:5px 9px}
+}

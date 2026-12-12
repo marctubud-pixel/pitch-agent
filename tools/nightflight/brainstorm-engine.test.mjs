@@ -150,7 +150,9 @@ if (action==='profile') {
 } else {
   const {body,images}=JSON.parse(require('node:fs').readFileSync(0));
   if (mode==='--image-model') {
-    if(body.n!==1 || body.size!=='1536x1024' || images.length!==1 || images[0].mime!=='image/jpeg') process.exit(2);
+    const blank=body.prompt.includes('摄影底图');
+    if(body.n!==1 || body.size!=='1536x1024' || (blank ? images.length!==0 :
+      images.length!==1 || images[0].mime!=='image/jpeg')) process.exit(2);
     console.log(JSON.stringify({data:[{b64_json:'${png.toString('base64')}'}]}));
   } else {
     const content=body.messages[1].content;
@@ -167,6 +169,7 @@ if (action==='profile') {
   const [concept]=await engine.plan({...input,dir});
   const result=await engine.draw({...input,brief:'横版海报',uploads:items.slice(0,1),dir,concept});
   assert.deepEqual(result,png);
+  assert.deepEqual(await engine.photoScene({target:'kv',scene:'rail',dir}),png);
 });
 
 test('离线 Codex 适配器使用隔离的视觉请求，原生生图缺文字时按会话验收唯一 PNG',async t=>{
@@ -199,4 +202,64 @@ console.log(JSON.stringify({type:'turn.completed'}));`,{mode:0o700});
   const engine=createBrainstormEngine();
   assert.deepEqual(await engine.recommend({...input,dir,items,breadth:'random'}),picks);
   assert.deepEqual(await engine.draw({...input,dir,concept:concepts()[0]}),png);
+  assert.deepEqual(await engine.photoScene({target:'packaging',scene:'carry',dir}),png);
+});
+
+test('摄影底图单次请求只含场景，广告位和包装正面留白，模型不接触源稿',async()=>{
+  const calls=[];
+  const engine=createBrainstormEngine({execute:async options=>{calls.push(options);return png;}});
+  const unsafe={...input,uploads:items,refs:items,parents:items,scene:'rail',description:'落日余晖'};
+  await assert.rejects(engine.photoScene({...unsafe,scene:'carry'}),/场景/);
+  assert.deepEqual(await engine.photoScene(unsafe),png);
+  assert.deepEqual(await engine.photoScene({...unsafe,target:'packaging',scene:'carry'}),png);
+  assert.equal(calls.length,2);
+  assert.match(calls[0].prompt,/高铁站台/);
+  assert.match(calls[0].prompt,/灯箱/);
+  assert.match(calls[1].prompt,/自立袋/);
+  assert.match(calls[1].prompt,/热封边/);
+  for(const call of calls){
+    assert.deepEqual(call.files,[]);
+    assert.equal(call.imageSize,'1536x1024');
+    assert.equal(call.outputSchema,undefined);
+    assert.match(call.prompt,/落日余晖/);
+    assert.match(call.prompt,/纯白/);
+    assert.doesNotMatch(call.prompt,/冬日茶饮推广|一口看见春天|\/private\/source|g方向/);
+  }
+});
+
+test('包装摄影底图按指定形态留出贴合区域，手势和陈列不改变载体',async()=>{
+  const calls=[];
+  const engine=createBrainstormEngine({execute:async options=>{calls.push(options);return png;}});
+  await assert.rejects(engine.photoScene({target:'kv',scene:'rail',form:'box'}),/场景/);
+  await assert.rejects(engine.photoScene({target:'packaging',scene:'carry',form:'__proto__'}),/场景/);
+  assert.equal(calls.length,0);
+  const surfaces={
+    pouch:[/自立袋/,/平直/,/乳白|纯白/],
+    bottle:[/饮料瓶/,/平直.*圆柱.*贴标区/,/纯白/],
+    box:[/立方礼盒/,/正面.*右侧面.*顶面/,/适度透视/,/纯白/],
+  };
+  for(const [form,required] of Object.entries(surfaces)){
+    for(const scene of ['carry','use','gifting','store','cooler','shelf','gift']){
+      await engine.photoScene({...input,uploads:items,target:'packaging',scene,form});
+      const {prompt,files}=calls.pop();
+      assert.deepEqual(files,[]);
+      assert.doesNotMatch(prompt,/冬日茶饮推广|一口看见春天|\/private\/source/);
+      for(const rule of required) assert.match(prompt,rule);
+      if(form!=='pouch') assert.doesNotMatch(prompt,/袋|热封/);
+      if(form!=='bottle') assert.doesNotMatch(prompt,/瓶/);
+      if(form!=='box') assert.doesNotMatch(prompt,/礼盒/);
+      if(['carry','use','gifting'].includes(scene)) assert.match(prompt,/手指.*外沿.*中央/);
+      if(scene==='cooler') assert.match(prompt,/冷藏柜/);
+      if(scene==='shelf'||scene==='store') assert.match(prompt,/货架/);
+    }
+  }
+});
+
+test('旧版包装摄影底图未指定形态时保留冷柜饮料和赠礼礼盒',async()=>{
+  const engine=createBrainstormEngine({execute:async({prompt})=>prompt});
+  for(const [scene,subject] of [['cooler',/饮料瓶/],['gift',/礼盒/],['gifting',/礼盒/]]){
+    const prompt=await engine.photoScene({target:'packaging',scene});
+    assert.match(prompt,subject);
+    assert.doesNotMatch(prompt,/自立袋/);
+  }
 });
