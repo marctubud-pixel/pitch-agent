@@ -3,12 +3,13 @@ import { BrainstormDialog } from './BrainstormDialog';
 import { message } from './brainstormTypes';
 import { renderDesign,sceneNames,type Scene } from './brainstormCanvas';
 import {
-  buildDelivery, dimensions, duplicates, finishes, formatMB, localAsset, maxCount, outputLabel,
+  buildDelivery, pendingPhotos, dimensions, duplicates, finishes, formatMB, localAsset, maxCount, outputLabel,
   presets, readSources, sizeError, withImage, deliveryPlan, planError, profileOptions, sceneProfiles,
   type Choices,type Profile,type Photos,
   type Entry, type Finish, type Output, type Source
 } from './brainstormArchive';
 import './BrainstormDelivery.css';
+import type {PhotoProof} from './photoPrint';
 import PhotoStudio from './PhotoStudio';
 
 function thumb(url?:string){
@@ -23,8 +24,8 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
   const [sizes,setSizes]=useState(defaults);
   const [choices,configure]=useState<Choices>({});
   const [studio,openStudio]=useState(false);
-  const [closing,confirmClose]=useState(false);
-  const [downloaded,markDownload]=useState(false);
+  const [closing,confirmClose]=useState<string[]>([]);
+  const downloaded=useRef(new WeakSet<PhotoProof>());
   const [photos,attach]=useState<Photos>({});
   const plan=useMemo(()=>deliveryPlan(chosen,sizes,choices,photos),[chosen,sizes,choices,photos]);
   const [width,W]=useState(''),[height,H]=useState('');
@@ -32,7 +33,7 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
   const [selected,focus]=useState(entries[0]?.n);
   const [view,show]=useState('');
   const [progress,count]=useState<number|null>(null);
-  const [download,ready]=useState<{url:string;size:number}>();
+  const [download,ready]=useState<{url:string;size:number;packed:PhotoProof[]}>();
   const [layout,describe]=useState('');
   const [previewError,previewFail]=useState('');
   const controller=useRef<AbortController|undefined>(undefined);
@@ -85,7 +86,7 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
   },[source,active,format]);
   useEffect(()=>()=>controller.current?.abort(),[]);
   useEffect(()=>()=>{if(download)URL.revokeObjectURL(download.url)},[download]);
-  function invalidate(){markDownload(false);ready(undefined);if(inputs.length)fail('')}
+  function invalidate(){ready(undefined);if(inputs.length)fail('')}
   function toggle(output:Output){
     const name=outputLabel(output);
     if(sizes.some(o=>outputLabel(o)===name)){
@@ -129,13 +130,14 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
     const request=new AbortController();controller.current=request;
     count(0);invalidate();
     try {
-      const blob=await buildDelivery(inputs,sizes,format,request.signal,count,choices,photos);
-      if(!request.signal.aborted)ready({url:URL.createObjectURL(blob),size:blob.size});
+      const {blob,packed}=await buildDelivery(inputs,sizes,format,request.signal,count,choices,photos);
+      if(!request.signal.aborted)ready({url:URL.createObjectURL(blob),size:blob.size,packed});
     }catch(e){if(!request.signal.aborted)fail(message(e))}
     finally{controller.current=undefined;count(null)}
   }
   function dismiss(){
-    if(!downloaded&&Object.values(photos).some(m=>Object.keys(m).length)){confirmClose(true);return}
+    const pending=pendingPhotos(photos,downloaded.current);
+    if(pending.length){confirmClose(pending);return}
     controller.current?.abort();close();
   }
   function option(o:Output,text:string){
@@ -234,12 +236,14 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
         {download&&<small>　已打包 {formatMB(download.size)}</small>}</div>
       {failed&&!inputs.length?<button className="bs-outline" onClick={()=>refresh(n=>n+1)}>重新读取</button>:
         running?<button className="bs-outline" onClick={()=>controller.current?.abort()}>中止打包</button>:
-        download?<a className="btn btn-dark" href={download.url} onClick={()=>markDownload(true)} download={'夜航-交付-'+chosen.map(v=>v.n).join('-')+'.zip'}>下载 ZIP</a>:
+        download?<a className="btn btn-dark" href={download.url} onClick={()=>download.packed.forEach(photo=>downloaded.current.add(photo))} download={'夜航-交付-'+chosen.map(v=>v.n).join('-')+'.zip'}>下载 ZIP</a>:
         <button className="btn btn-dark" disabled={blocked} onClick={pack}>生成交付包</button>}
     </div>
-    {closing&&<BrainstormDialog title="摄影样机尚未下载" close={()=>confirmClose(false)}>
-      <div className="bs-pad"><p>关闭会清空本次贴合的摄影稿，原始作品会保留。</p>
-        <div className="bs-row"><button className="btn btn-dark" onClick={()=>confirmClose(false)}>返回打包</button>
+    {closing.length>0&&<BrainstormDialog title="摄影样机尚未下载" close={()=>confirmClose([])}>
+      <div className="bs-pad"><p>还有 {closing.length} 张摄影稿未随 ZIP 下载，关闭后会丢失。原始作品会保留。</p>
+        <p>{closing.slice(0,4).join('、')}{closing.length>4?' 等':''}</p>
+        <p>请返回打包，勾选对应作品并选回原场景。</p>
+        <div className="bs-row"><button className="btn btn-dark" onClick={()=>confirmClose([])}>返回打包</button>
           <button className="bs-outline" onClick={()=>{controller.current?.abort();close()}}>放弃并关闭</button></div>
       </div>
     </BrainstormDialog>}

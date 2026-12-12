@@ -10,6 +10,17 @@ export const finishes = { tone:'边缘取色', mat:'纸白留边', cover:'居中
 export type Finish = keyof typeof finishes;
 import type {PhotoProof} from './photoPrint';
 export type Photos=Record<string,Partial<Record<Scene,PhotoProof>>>;
+// A ZIP covers only the revisions actually written to it. A different scene
+// profile or a partially selected batch can hide other attached proofs.
+export function pendingPhotos(photos:Photos,saved:WeakSet<PhotoProof>){
+  const pending:string[]=[];
+  for(const [n,byScene] of Object.entries(photos)){
+    for(const [scene,photo] of Object.entries(byScene)){
+      if(photo&&!saved.has(photo))pending.push(n+' 号 · '+sceneNames[scene as Scene]);
+    }
+  }
+  return pending;
+}
 export type Output = Size & { scene?: Scene; photo?:PhotoProof };
 export const dimensions = (s:Size) => s.width+'×'+s.height;
 export const outputLabel = (s:Output) => s.scene ? (s.photo?'摄影 · ':'')+sceneNames[s.scene] : dimensions(s);
@@ -168,7 +179,7 @@ export async function buildDelivery(sources:Source[],sizes:Output[],finish:Finis
   const plan=deliveryPlan(sources,sizes,choices,photos);
   const problem=planError(plan);
   if(problem)throw Error(problem);
-  const zip=zipWriter(),files=[];
+  const zip=zipWriter(),files=[],packed:PhotoProof[]=[];
   let completed=0;
   const canvas=document.createElement('canvas');
   try{
@@ -191,6 +202,7 @@ export async function buildDelivery(sources:Source[],sizes:Output[],finish:Finis
             if(await digest(data)!==sha256)throw Error(s.n+' 摄影样机已变化，请重新贴合。');
             signal.throwIfAborted();
             zip.add(paths[i],new Uint8Array(data));
+            packed.push(out.photo);
             files.push({path:paths[i],number:s.n,round:s.round.number,role:outputLabel(out),
               width:out.width,height:out.height,sha256,sourceSha256:s.hash,projection:record});
             progress(++completed);
@@ -210,6 +222,6 @@ export async function buildDelivery(sources:Source[],sizes:Output[],finish:Finis
     signal.throwIfAborted();
     zip.add('创意说明.txt',strToU8('\ufeff'+deliveryText(sources,plan,finish)));
     zip.add('manifest.json',strToU8(JSON.stringify({version:2,scenes:plan.map(({n,profile,selected})=>({number:n,profile,selected})),notes:disclaimer,duplicates:duplicates(sources),files},null,2)));
-    return zip.finish();
+    return {blob:zip.finish(),packed};
   }finally{canvas.width=canvas.height=1}
 }

@@ -106,3 +106,23 @@ it('摄影稿只替换当前作品对应版位，不会跟着小组的常规勾�
   expect(photosOnly[0].picks).toEqual([]);
   expect(deliveryPlan(rows,[],{[key]:{profile:'brand'}},attached)[0].outputs.every(o=>!o.photo)).toBe(true);
 });
+
+describe('摄影稿关闭保护',()=>{
+  it('只认实际下载的稿件，隐藏、取消勾选或替换的稿件仍需提示',async()=>{
+    const {pendingPhotos}=await import('../nightflight/src/components/brainstormArchive');
+    type Proof=import('../nightflight/src/components/photoPrint').PhotoProof;
+    const first={} as Proof,second={} as Proof,other={} as Proof;
+    const saved=new WeakSet<Proof>();
+    const photos={'11':{rail:first,airport:second},'12':{rail:other}};
+    expect(pendingPhotos(photos,saved)).toHaveLength(3);
+    saved.add(other);
+    const missing=pendingPhotos(photos,saved);
+    expect(missing).toHaveLength(2);
+    expect(missing).toContain('11 号 · 高铁站台');
+    saved.add(first);saved.add(second);
+    expect(pendingPhotos(photos,saved)).toEqual([]);
+    photos['11'].rail={} as Proof;
+    expect(pendingPhotos(photos,saved)).toEqual(['11 号 · 高铁站台']);
+    expect(pendingPhotos({'11':{},'12':photos['12']},saved)).toEqual([]);
+  });
+});
