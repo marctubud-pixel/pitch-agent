@@ -160,10 +160,10 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
   }
   async function photoScene(input,signal) {
     check(input.confirm===true,'请确认生成一张 AI 摄影底图');
-    check(Object.keys(input).every(key=>['target','scene','description','confirm'].includes(key)),
-      '摄影底图只接受场景和补充说明，请勿提交原稿或完整简报');
-    const {target,scene}=input;
-    check(supportsPhotoScene(target,scene),'请选择与作品类型相符的摄影场景');
+    check(Object.keys(input).every(key=>['target','scene','form','description','confirm'].includes(key)),
+      '摄影底图只接受场景、包装形态和补充说明，请勿提交原稿或完整简报');
+    const {target,scene,form}=input;
+    check(supportsPhotoScene(target,scene,form),'请选择与作品类型相符的摄影场景和包装形态');
     const description=field(input.description ?? '',240);
     // One scene at a time per workbench, even across tabs. Keep the lock
     // through cancellation until the provider actually finishes.
@@ -171,7 +171,7 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
     generatingPhoto=true;
     let bytes;
     try {
-      bytes=await temporary(dir=>engine.photoScene({target,scene,description,dir,signal}));
+      bytes=await temporary(dir=>engine.photoScene({target,scene,...(form?{form}:{}),description,dir,signal}));
     } catch (error) {
       if (!signal.aborted) check(false,message(error),502);
     } finally {

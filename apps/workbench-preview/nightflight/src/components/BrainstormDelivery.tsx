@@ -244,9 +244,11 @@ export default function BrainstormDelivery({entries,close}:{entries:Entry[];clos
       </div>
     </BrainstormDialog>}
     {studio&&source&&current&&<PhotoStudio initial={source.round.target} source={source} allowed={current.available}
+      initialForm={current.profile==='beverage'?'bottle':current.profile==='present'?'box':'pouch'}
       approved={photos[source.n]}
       suggested={view&&active?.scene?active.scene:
-        current.profile==='festival'&&current.recommended.includes('rail')?'rail':current.recommended[0]}
+        current.profile==='festival'&&current.recommended.includes('rail')?'rail':
+        current.profile==='beverage'?'use':current.profile==='present'?'gift':current.recommended[0]}
       close={()=>openStudio(false)} add={(scene,result)=>{
         attach({...photos,[source.n]:{...photos[source.n],[scene]:result}});
         show('摄影 · '+sceneNames[scene]);invalidate();openStudio(false);

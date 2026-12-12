@@ -226,3 +226,40 @@ test('摄影底图单次请求只含场景，广告位和包装正面留白，�
     assert.doesNotMatch(call.prompt,/冬日茶饮推广|一口看见春天|\/private\/source|g方向/);
   }
 });
+
+test('包装摄影底图按指定形态留出贴合区域，手势和陈列不改变载体',async()=>{
+  const calls=[];
+  const engine=createBrainstormEngine({execute:async options=>{calls.push(options);return png;}});
+  await assert.rejects(engine.photoScene({target:'kv',scene:'rail',form:'box'}),/场景/);
+  await assert.rejects(engine.photoScene({target:'packaging',scene:'carry',form:'__proto__'}),/场景/);
+  assert.equal(calls.length,0);
+  const surfaces={
+    pouch:[/自立袋/,/平直/,/乳白|纯白/],
+    bottle:[/饮料瓶/,/平直.*圆柱.*贴标区/,/纯白/],
+    box:[/立方礼盒/,/正面.*右侧面.*顶面/,/适度透视/,/纯白/],
+  };
+  for(const [form,required] of Object.entries(surfaces)){
+    for(const scene of ['carry','use','gifting','store','cooler','shelf','gift']){
+      await engine.photoScene({...input,uploads:items,target:'packaging',scene,form});
+      const {prompt,files}=calls.pop();
+      assert.deepEqual(files,[]);
+      assert.doesNotMatch(prompt,/冬日茶饮推广|一口看见春天|\/private\/source/);
+      for(const rule of required) assert.match(prompt,rule);
+      if(form!=='pouch') assert.doesNotMatch(prompt,/袋|热封/);
+      if(form!=='bottle') assert.doesNotMatch(prompt,/瓶/);
+      if(form!=='box') assert.doesNotMatch(prompt,/礼盒/);
+      if(['carry','use','gifting'].includes(scene)) assert.match(prompt,/手指.*外沿.*中央/);
+      if(scene==='cooler') assert.match(prompt,/冷藏柜/);
+      if(scene==='shelf'||scene==='store') assert.match(prompt,/货架/);
+    }
+  }
+});
+
+test('旧版包装摄影底图未指定形态时保留冷柜饮料和赠礼礼盒',async()=>{
+  const engine=createBrainstormEngine({execute:async({prompt})=>prompt});
+  for(const [scene,subject] of [['cooler',/饮料瓶/],['gift',/礼盒/],['gifting',/礼盒/]]){
+    const prompt=await engine.photoScene({target:'packaging',scene});
+    assert.match(prompt,subject);
+    assert.doesNotMatch(prompt,/自立袋/);
+  }
+});

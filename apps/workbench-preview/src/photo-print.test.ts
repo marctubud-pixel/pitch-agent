@@ -44,3 +44,43 @@ describe('摄影样机原稿锁定',()=>{
     expect(()=>placePrint(art,s,fullFrame(),[[0,0],[0,0],[1,1],[0,1]],{})).toThrow();
   });
 });
+
+describe('瓶身、盒面和前景',()=>{
+  it('平面标签绕瓶后边缘收窄，瓶照同角度不重复弯曲',()=>{
+    const art=testArt(24,24),wrapped=frame(24,24,40),bottle=frame(24,24,40);
+    placePrint(testArt(24,19),wrapped,fullFrame(),fullFrame(),{angle:130});
+    placePrint(art,bottle,fullFrame(),fullFrame(),{angle:130,photograph:true});
+    expect(wrapped.data[4*(12*24+4)]).toBeGreaterThan(art.data[4*(12*24+4)]+6);
+    expect(wrapped.data[4*(12*24+19)]).toBeLessThan(art.data[4*(12*24+19)]-6);
+    expect(bottle.data).toEqual(art.data);
+    expect(()=>placePrint(art,bottle,fullFrame(),fullFrame(),{angle:185})).toThrow();
+  });
+  it('缩短透视的盒侧完整贴合，保留手指及盒外区域',()=>{
+    const scene=frame(80,64,37),art=testArt(),mask=new Uint8ClampedArray(80*64);
+    mask[32*80+45]=255; mask[32*80+46]=128;
+    const side:Quad=[[.5,.25],[.6,.25],[.6,.75],[.5,.75]];
+    expect(placePrint(art,scene,fullFrame(),side,{face:true,mask})).toBe(1);
+    const px=(x:number,y:number)=>scene.data[4*(y*80+x)+2];
+    expect(px(40,16)).toBe(255);expect(px(47,47)).toBe(255);
+    expect(px(45,32)).toBe(37);expect(px(46,32)).toBe(146);expect(px(48,32)).toBe(37);
+    expect(()=>placePrint(art,scene,fullFrame(),side,{mask:mask.slice(1)})).toThrow();
+  });
+});
+
+it('白盒折边两侧连续，三面投影不在接缝处露出白底',()=>{
+  const scene=frame(48,48,255),art=frame(96,96,255);
+  for(let i=0;i<art.data.length;i+=4)art.data[i]=0;
+  const front:Quad=[[0,0],[.59,0],[.63,1],[0,1]];
+  const side:Quad=[front[1],[1,0],[1,1],front[2]];
+  placePrint(art,scene,fullFrame(),front,{face:true});
+  placePrint(art,scene,fullFrame(),side,{face:true});
+  for(let i=0;i<scene.data.length;i+=4)expect(scene.data[i]).toBe(0);
+});
+
+it('窄长瓶照反算曲率时保留两侧原有底图，不拉长标签边缘',()=>{
+  const scene=frame(64,64,250),art=frame(24,64,20);
+  for(let i=3;i<art.data.length;i+=4)art.data[i]=255;
+  const fill=placePrint(art,scene,fullFrame(),fullFrame(),{angle:130,photograph:true});
+  expect(fill).toBeCloseTo(.375);
+  expect([2,32,62].map(x=>scene.data[4*(32*64+x)])).toEqual([250,20,250]);
+});

@@ -337,6 +337,22 @@ test('摄影底图仅接受确认过的目标、场景和补充说明，无需�
   assert.deepEqual(readdirSync(join(root,'brainstorm')),[]);
 });
 
+test('摄影底图仅允许包装按需指定袋、瓶、盒，形态不放宽确认和素材隔离',async t=>{
+  const calls=[];
+  const {request}=setup(t,{async photoScene({dir,signal,...payload}){calls.push(payload);return png;}});
+  const packaging={target:'packaging',scene:'carry',form:'bottle',confirm:true};
+  await request(photoPath,{...photoInput,form:'box'},400);
+  for(const change of [
+    ...['',null,'can','__proto__',['box']].map(form=>({form})),
+    {confirm:false},{brief:'原始简报'},{uploads:[upload('原图.png',png)]},
+  ]) await request(photoPath,{...packaging,...change},400);
+  assert.deepEqual(calls,[]);
+  for(const form of ['pouch','bottle','box',undefined]){
+    await request(photoPath,{...packaging,form});
+    assert.deepEqual(calls.pop(),{target:'packaging',scene:'carry',description:'',...(form?{form}:{})});
+  }
+});
+
 test('摄影底图并发受限，错误不泄漏且不重试，关闭工作台会丢弃迟到的底图', async t=>{
   let calls=0;
   const started=Promise.withResolvers(),finish=Promise.withResolvers();

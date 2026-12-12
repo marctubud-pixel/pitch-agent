@@ -44,3 +44,13 @@
  .pf-studio .bs-modal-head{padding-block:7px}
  .pf-studio .pf-bottom .btn{padding-inline:9px}
 }
+
+.pf-tools .bs-line>span,.pf-curve label{font-size:13px}
+.pf-curve{margin-top:16px}
+.pf-curve label{display:flex;gap:14px;align-items:center}
+.bs .pf-curve input[type=range]{flex:1;min-width:0;padding:0;border:none;accent-color:#282924;cursor:pointer}
+.pf-curve output{font:12px var(--mono);min-width:4ch}
+.pf-tools .bs-row{flex-wrap:wrap}
+@media(max-width:500px){
+  .pf-tools .bs-toggle button:not(.logo){padding:5px 9px}
+}
