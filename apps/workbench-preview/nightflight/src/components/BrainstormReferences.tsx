@@ -111,9 +111,9 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
     <div className="bs-tablist bs-tabs">{(Object.keys(tabs) as (keyof typeof tabs)[]).map(k=>
       <button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{tabs[k]}{k==='refs'&&' '+refs.length}</button>)}</div>
     <p className="bs-library-hint">{tab==='catalog'
-      ?'这里可以搜索整个图库。'+(target==='kv'?'做主视觉时，也能借鉴包装上的图案。':'做包装时，也能借鉴海报的配色。')
-      :tab==='ai'?'AI 会根据你的需求为'+targetName+'推荐图片。只有选中的图才会用于脑暴。'
-      :'点开图片可编辑借鉴点和限制。锁定的参考会沿用到下一轮。'}</p>
+      ?target==='kv'?'全库可选。试试把包装图案用在海报上。':'全库可选。试试把海报配色用在包装上。'
+      :tab==='ai'?'为'+targetName+'推荐，只使用你选中的图。'
+      :'点图编辑借鉴点，锁定可跨轮沿用。'}</p>
     {tab==='catalog'&&<div className="bs-search bs-row">
       <input type="search" aria-label="检索图库" value={q} placeholder="搜索关键词、画面或手法" onChange={e=>keywords(e.target.value)}/>
       <select aria-label="行业" value={industry} onChange={e=>{I(e.target.value);page(0)}}>
@@ -126,7 +126,7 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
     {tab==='ai'&&<>
       <div className="bs-line bs-tools"><div className="bs-toggle">{(Object.keys(breadths) as (keyof typeof breadths)[]).map(k=>
         <button key={k} disabled={!!finding} aria-pressed={k===breadth} onClick={()=>widen(k)}>{breadths[k]}</button>)}</div>
-        <button className="bs-primary" disabled={busy||!!finding||!canFind} onClick={()=>ask(true)}>{finding?'正在为'+targetName+'找图…':picks.length?targetName+' · 换一批':'为'+targetName+'找图'}</button>
+        <button className="btn btn-dark bs-primary" disabled={busy||!!finding||!canFind} onClick={()=>ask(true)}>{finding?'正在为'+targetName+'找图…':picks.length?targetName+' · 换一批':'为'+targetName+'找图'}</button>
       </div>
       {picks.length>0&&<div className="bs-line bs-tools"><small>{query}</small>
         <button className="bs-outline" disabled={busy||!!finding||!pending.length} onClick={()=>change([...refs,...pending])}>
@@ -143,13 +143,13 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
       :tab==='refs'?<>还没有选图。选一张图就能开始脑暴。<br/>
         <button className="bs-outline" onClick={()=>setTab('catalog')}>去图库挑图</button></>
       :finding?'正在寻找合适的参考…'
-      :!canFind?<><p>{inputIssue||'先写一句想法或上传资料，让 AI 知道要找什么。'}</p>
-          <p>{refs.length?'已选的图片可以直接用于生成。':'也可以去图库自己挑一张图，直接开始。'}</p>
+      :!canFind?<><p>{inputIssue||'先写一句想法或上传文件。'}</p>
+          <p>{refs.length?'已选的图片可以直接用于生成。':'也可以直接从图库选图。'}</p>
           <div className="bs-row bs-pages">
             <button className="bs-outline" onClick={close}>返回填写</button>
             <button className="bs-outline" onClick={()=>setTab('catalog')}>自己去挑图</button>
           </div></>
-      :query?'这一批没有合适的参考，试试换个范围。':'选择推荐范围，再点击找图。可与自己挑选的参考混用。'}
+      :query?'没有匹配，试试换个范围。':'选好范围后，点击「为'+targetName+'找图」。'}
     </div>:<div className="bs-refgrid">{shown.map(r=>{
       const v=selected(r)||r;
       return <figure key={r.id} className="bs-ref" data-id={r.id}>
@@ -169,12 +169,12 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
     <div className="bs-library-footer bs-line">
       <span role="status">已选 {refs.length} / {maxRefs}{finding?' · 正在找图':''}</span>
       {finding?<button className="bs-outline" onClick={stop}>中止找图</button>
-        :<button className="bs-primary" onClick={close}>完成选图</button>}
+        :<button className="btn btn-dark bs-primary" onClick={close}>完成选图</button>}
     </div>
     </BrainstormDialog>
     {confirm&&<BrainstormDialog title={'为'+targetName+'找图'} close={()=>ask(false)}>
       <div className="bs-pad">将根据想法、简报和上传的文件，为{targetName}寻找{breadths[breadth]}参考。推荐会调用模型，可能产生费用。
-        <div className="bs-actions"><button onClick={()=>ask(false)}>取消</button><button className="bs-primary" onClick={discover}>确认找图</button></div>
+        <div className="bs-actions"><button onClick={()=>ask(false)}>取消</button><button className="btn btn-dark bs-primary" onClick={discover}>确认找图</button></div>
       </div></BrainstormDialog>}
     {current&&<BrainstormDialog kind="bs-wide" title="查看参考" close={()=>open(undefined)}>
       <div className="bs-reference-detail"><img src={current.url} alt={current.title}/>
@@ -192,7 +192,7 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
             <label className="bs-row bs-tools"><input type="checkbox" checked={!!current.locked} disabled={busy}
               onChange={e=>edit({...current,locked:e.target.checked})}/>锁定，后续轮次继续使用</label>
           </>:<><p>{current.take}</p><small>{full?'已达到本轮参考上限，先移除一张。':'选作参考后可编辑借鉴点与限制。'}</small></>}
-          <div className="bs-actions"><button className="bs-primary" onClick={()=>open(undefined)}>完成</button></div>
+          <div className="bs-actions"><button className="btn btn-dark bs-primary" onClick={()=>open(undefined)}>完成</button></div>
         </div></div></BrainstormDialog>}
   </>;
 }

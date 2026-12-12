@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, encodeFile } from '../live';
 import { Logo } from './TopBar';
+import { LogBar } from './LogBar';
+import { Box, Sparkles } from 'lucide-react';
 import { Icon } from './Icon';
 import { B, code, maxParents, message, modes, note, refPayload, targets, where,
   type Draft, type Mode, type Piece, type Reply, type Round, type Session, type Summary, type Target } from './brainstormTypes';
@@ -17,10 +19,10 @@ const blank:Draft={ brief:'',seed:'',target:'kv',refs:[] };
 const accept='.png,.jpg,.jpeg,.webp,.txt,.md,.pdf,.docx,.pptx';
 const imageFile=(file:File)=>/\.(png|jpe?g|webp)$/i.test(file.name);
 const hints:Record<Mode,string>={
-  free:'只用当前简报、创意原点和参考图，十张分别探索不同方向。',
-  extend:'保留所选作品的创意关系，尝试不同场景或视觉表达。',
-  mix:'从多张母图中提取不同优点，组合出新的表达。',
-  deepen:'围绕一张母图，细化构图、色彩、光线和质感。'
+  free:'从本轮材料出发，探索 10 个新方向。',
+  extend:'沿用选中作品的创意，换场景或表现手法。',
+  mix:'组合多张作品的亮点。',
+  deepen:'选一张，细化构图、光影和质感。'
 };
 const issue=(files:File[])=>{
   const images=files.filter(imageFile);
@@ -58,22 +60,33 @@ async function proposalImage(p:Piece) {
 }
 type Confirm = {kind:'retry'; round:Round; piece?:Piece}|{kind:'start'}|{kind:'adopt'; piece:Piece; round:Round}|{kind:'leave'; go:()=>void};
 
-function OutputIllustration({target}:{target:Target}) {
-  return <svg viewBox="0 0 68 58" width="68" height="58" aria-hidden="true"
-    fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-    {target==='kv'?<>
-      <path d="M19 5h35v46H19z" fill="#fffdf6"/>
-      <circle cx="40" cy="20" r="9" fill="#dd6742" stroke="none"/>
-      <path d="M19 35l11-11 11 11 7-6 6 6v5H19z" fill="currentColor"/>
-      <path d="M23 45h17m-26-31v41h32"/>
-    </>:<>
-      <path d="M11 14 40 5l18 9v31l-28 9-19-10z" fill="#fffdf6"/>
-      <path d="M11 14l19 9v31l-19-10z" fill="#e5e0d4"/>
-      <path d="M30 23l28-9M24 10l19 9"/>
-      <ellipse cx="44" cy="33" rx="7" ry="8" transform="rotate(26 44 33)" fill="#dd6742" stroke="none"/>
-      <path d="M37 46l14-4"/>
-    </>}
-  </svg>;
+function SessionMenu({back,create,disabled}:{back:()=>void;create:()=>void;disabled:boolean}) {
+  const settings=window.webkit?.messageHandlers?.openModelSettings;
+  const [open,toggle]=useState(false);
+  const wrap=useRef<HTMLDivElement>(null);
+  const trigger=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    if(!open)return;
+    const outside=(e:Event)=>{if(!wrap.current?.contains(e.target as Node))toggle(false)};
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('focusin',outside);
+    return ()=>{
+      document.removeEventListener('pointerdown',outside);
+      document.removeEventListener('focusin',outside);
+    };
+  },[open]);
+  function close(){toggle(false);trigger.current?.focus()}
+  return <div className="menu-wrap" ref={wrap} onKeyDown={e=>{if(open&&e.key==='Escape')close()}}>
+    <button className="btn" ref={trigger} aria-expanded={open} onClick={()=>toggle(!open)}>
+      <Icon name="menu"/>菜单
+    </button>
+    {open&&<div className="menu">
+      <button className="menu-item" disabled={disabled} onClick={()=>{close();create()}}><Icon name="new"/>新建会话</button>
+      <button className="menu-item" disabled={disabled} onClick={()=>{close();back()}}><Icon name="home"/>返回提案台</button>
+      {settings&&<><div className="menu-sep"/>
+        <button className="menu-item" onClick={()=>{close();settings.postMessage(null)}}><Icon name="menu"/>模型与 API…</button></>}
+    </div>}
+  </div>;
 }
 
 export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,initialTarget}:Props) {
@@ -90,7 +103,8 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   const [preview,inspect]=useState(false);
   const [enlarged,viewUpload]=useState<Session['uploads'][number]>();
   const [finding,setFinding]=useState<AbortController>();
-  const settings=window.webkit?.messageHandlers?.openModelSettings;
+  const [dropping,drag]=useState(false);
+  const picker=useRef<HTMLInputElement>(null);
   useEffect(()=>()=>finding?.abort(),[finding]);
   const [error,fail]=useState(''),[success,say]=useState(''),[dirty,mark]=useState(false);
   const [pollError,warn]=useState('');
@@ -105,11 +119,13 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   const inputIssue=issue(files);
   const empty=!(draft.brief.trim()||draft.seed.trim()||files.length||s?.uploads.length||draft.refs.length||ids.length);
   const materials=[
-    draft.brief.trim()&&'文字需求', draft.seed.trim()&&'指定的创意方向',
+    draft.brief.trim()&&'文字', draft.seed.trim()&&'创意方向',
     !!files.length&&files.length+' 个文件', !!s?.uploads.length&&s.uploads.length+' 张上传图',
     !!draft.refs.length&&draft.refs.length+' 张图库参考', !!ids.length&&ids.length+' 张母图',
   ].filter(Boolean).join('、');
-  const summary=empty?'还需要一个起点':'本轮将使用'+materials;
+  const summary=empty
+    ? s?'写下想法，或从图库选图。':'就绪。文字、文件或图片，任选一种。'
+    :'本轮使用'+materials+'。';
   const freeze=busy||!!active||!!finding;
   const header=()=>root.current?.scrollTo(0,0);
   function edit(v:Partial<Draft>){
@@ -117,6 +133,12 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
     // attachments into session data, and picking a reference leaves the input unchanged.
     if(!v.refs)changeInput(n=>n+1);
     setDraft(d=>({...d,...v}));mark(true);fail('');say('');
+  }
+  function attach(items:FileList|null){
+    if(!items?.length||s||freeze)return;
+    const added=Array.from(items);
+    setFiles(prev=>[...prev,...added]);
+    edit({});
   }
   function select(v:string[]) {
     pick(v);
@@ -217,97 +239,108 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   }
   const openSetup=()=>{compose(true);header()};
   const showGallery=()=>{compose(false);header()};
-  return <div className="bs" ref={root}><div className="bs-frame">
-    <header className="bs-header bs-line">
-      <div className="bs-row"><Logo onClick={()=>leave(onBack)}/><span className="bs-muted">/</span><b>创意脑暴</b>
-        <span className="bs-code">BRAINSTORM</span></div>
-      <div className="bs-row bs-tight">
-        {settings&&<button onClick={()=>settings.postMessage(null)}>模型与 API</button>}
-        <button disabled={busy} onClick={()=>leave(onBack)}>返回提案台</button>
-        <button disabled={busy||!!finding} onClick={()=>void task(async()=>{list((await api<{sessions:Summary[]}>(B)).sessions)})}>
-          <Icon name="log"/>会话历史</button>
-        <button className="bs-outline" disabled={busy||!!finding} onClick={()=>leave(()=>load())}><Icon name="plus"/>新建会话</button>
+  const showDirection=hasDirection||!empty||rounds.length>0;
+  const canStart=!freeze&&!empty&&!missing&&!inputIssue;
+  const status=finding?'正在找参考…':busy?'正在处理…':inputIssue?'请检查附件。':missing||summary;
+  return <div className="bs" ref={root}><div className="bs-frame" data-round={rounds.length||undefined}>
+    {setup&&<LogBar events={[]} expanded={false} onToggle={()=>{}} mode={null} live={false} idleText={status}/>}
+    <header className="topbar">
+      <div className="topbar-left"><Logo onClick={()=>leave(onBack)}/></div>
+      <div className="topbar-right">
+        <button className="btn" disabled={busy||!!finding} onClick={()=>void task(async()=>{
+          list((await api<{sessions:Summary[]}>(B)).sessions);
+        })}><Icon name="log"/>会话历史</button>
+        <SessionMenu disabled={busy||!!finding} back={()=>leave(onBack)} create={()=>leave(()=>load())}/>
       </div>
     </header>
-    {setup||!s?<main className="bs-main bs-setup">
-      <div className="bs-line bs-intro">
-        <h1 id="bs-output">{rounds.length ? '下一轮想生成什么？' : '这轮想生成什么？'}</h1>
-        {!!rounds.length && <button className="bs-outline" disabled={!!finding} onClick={showGallery}>返回作品墙 →</button>}
-      </div>
-      <fieldset disabled={freeze} className="bs-form">
-        <div className="bs-outputs" role="group" aria-labelledby="bs-output">
-          {(['kv','packaging'] as const).map(t=>
-            <button type="button" key={t} aria-label={targets[t]} className="bs-choice"
-              aria-pressed={draft.target===t} onClick={()=>{if(t!==draft.target)edit({target:t})}}>
-              <OutputIllustration target={t}/>
-              <span><strong>{targets[t]}</strong><small>{t==='kv'?'海报、广告主画面':'包装外观、结构与材质'}</small></span>
-              <span className="bs-tick">{draft.target===t&&<Icon name="check" size={14}/>}</span>
-            </button>)}
-        </div>
-        {!!rounds.length&&<section className="bs-next">
-          <div className="bs-line">
-            <h2>这轮怎么做？</h2>
-            <div className="bs-toggle">{(Object.keys(modes) as Mode[]).map(k=>
-              <button key={k} aria-pressed={mode===k} onClick={()=>setMode(k)}>{modes[k]}</button>)}</div>
-          </div>
-          <p className="bs-hint">{mode==='free'&&selected.length?'已勾选的作品会存入候选，本轮不会参考它们。':hints[mode]}</p>
-          {!!parents.length&&<div className="bs-row bs-tight bs-tools">{parents.map(p=>
-            <button key={p.id} className="bs-outline" aria-label={'取消勾选 '+p.n}
-              onClick={()=>select(selected.filter(id=>id!==p.id))}>{p.n} ×</button>)}</div>}
-          {missing&&<p className="bs-warning">{missing} <button onClick={showGallery}>去选作品 →</button></p>}
-        </section>}
-        <section className="bs-inputs">
-          <div className="bs-line bs-input-heading">
-            <h2>{rounds.length?'本轮起点':'从什么开始？'}</h2>
-            <p id="bs-help" className="bs-hint">{ids.length?'已选作品可以直接使用，也可以继续补充要求。':
-              s?.uploads.length?'上传的图片会继续使用，也可以补充文字或从图库选图。':
-              s?'可以修改文字需求或从图库选图。':'写一句想法、上传文件或从图库选图，任选一种即可。'}</p>
-          </div>
-          <div className="bs-composer">
-            <textarea rows={rounds.length?3:4} aria-label="想法或简报" aria-describedby="bs-help" maxLength={150000}
-              value={draft.brief} onChange={e=>edit({brief:e.target.value})}
-              placeholder={draft.target==='kv'?'写下想法，或粘贴完整简报。例如，给中秋新茶做一张海报，让月亮看起来可以喝。':
-                '写下想法，或粘贴完整简报。例如，设计一款茶礼盒，打开盒盖就能看到月亮升起。'}/>
-            {files.map((f,i)=><Upload key={i} file={f} remove={()=>{setFiles(files.filter((_,k)=>i!==k));edit({})}}/>)}
-            {!!s?.uploads.length&&<div className="bs-row bs-files">{s.uploads.map(f=>
-              <button type="button" className="bs-thumb" key={f.id} title={f.name} aria-label={'查看上传图 '+f.name}
-                onClick={()=>viewUpload(f)}><img alt={f.name} src={f.url}/></button>)}</div>}
-            <div className="bs-line bs-composer-tools">
-              {!s?<label className="bs-upload" title="支持 PNG、JPEG、WebP、TXT、MD、PDF、DOCX 和 PPTX">
-                <Icon name="clip"/>上传图片或简报
-                <input type="file" className="sr-only" accept={accept} multiple onChange={e=>{
-                  setFiles([...files,...Array.from(e.target.files||[])]);e.target.value='';edit({})
-                }}/></label>:<small>{s.uploads.length?'上传图每轮都会使用':'添加新附件请新建会话'}</small>}
-              {(hasDirection || !empty || rounds.length>0) && <button className="bs-direction-btn"
-                aria-expanded={hasDirection} aria-controls="bs-direction"
-                onClick={()=>setDirectionOpen(!hasDirection)}>
-                {!hasDirection&&!draft.seed&&<Icon name="plus"/>}
-                {hasDirection?'收起创意方向':draft.seed?'查看创意方向':'补充创意方向'}
-              </button>}
+    {setup||!s?<main className="entry bs-setup">
+      <div className="entry-box">
+        {!!rounds.length&&<div className="bs-line">
+          <button className="link-btn" disabled={!!finding} onClick={showGallery}>← 返回作品墙</button>
+          <span className="eyebrow">第 {rounds.length+1} 轮</span>
+        </div>}
+        <fieldset disabled={freeze} className="bs-form">
+          <div className="bs-line bs-intro">
+            <h1 className="entry-title">创意脑暴</h1>
+            <div className="bs-outputs" role="group" aria-label="生成类型">
+              {(['kv','packaging'] as const).map(t=>
+                <button type="button" key={t} className={'btn'+(draft.target===t?' btn-dark':'')}
+                  aria-pressed={draft.target===t} onClick={()=>{if(t!==draft.target)edit({target:t})}}>
+                  {t==='kv'?<Icon name="image" size={18}/>:<Box aria-hidden="true" size={18} strokeWidth={1.6}/>}
+                  {targets[t]}
+                </button>)}
             </div>
           </div>
-          {!!inputIssue?<p className="bs-warning" role="alert">{inputIssue}</p>:!!files.length&&
-            <small className="bs-attachment-note">最多 4 张图片，简报文件会转成文字。保存后附件固定。</small>}
+          {!!rounds.length&&<section className="bs-next">
+            <div className="bs-line">
+              <h2>发散方式</h2>
+              <div className="bs-toggle">{(Object.keys(modes) as Mode[]).map(k=>
+                <button key={k} aria-pressed={mode===k} onClick={()=>setMode(k)}>{modes[k]}</button>)}</div>
+            </div>
+            <p className="bs-hint">{mode==='free'&&selected.length?'勾选的作品只收藏，本轮不参考。':hints[mode]}</p>
+            {!!parents.length&&<div className="bs-row bs-chosen">{parents.map(p=>
+              <button key={p.id} className="bs-outline" aria-label={'取消勾选 '+p.n} title={p.title}
+                onClick={()=>select(selected.filter(id=>id!==p.id))}>
+                {p.url&&<img src={p.url} alt=""/>}{p.n} ×
+              </button>)}</div>}
+            {missing&&<p className="bs-warning">{missing} <button onClick={showGallery}>去选作品 →</button></p>}
+          </section>}
+          <div className="bs-composer" data-dropping={dropping||undefined}>
+            <span className="sr-only" id="bs-help" role="status">{status}</span>
+            <textarea className="entry-input" rows={rounds.length?3:5} aria-label="想法或简报"
+              aria-describedby="bs-help" maxLength={150000} value={draft.brief} onChange={e=>edit({brief:e.target.value})}
+              onDragOver={e=>{
+                if(!e.dataTransfer.types.includes('Files'))return;
+                e.preventDefault();e.dataTransfer.dropEffect=s?'none':'copy';
+                if(!s)drag(true);
+              }}
+              onDragLeave={()=>drag(false)}
+              onDrop={e=>{
+                if(!e.dataTransfer.types.includes('Files'))return;
+                e.preventDefault();drag(false);attach(e.dataTransfer.files);
+              }}
+              onKeyDown={e=>{
+                if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&!e.nativeEvent.isComposing){
+                  e.preventDefault();
+                  if(canStart)ask({kind:'start'});
+                }
+              }}
+              placeholder={draft.target==='kv'?'写下想法或简报。比如，让海报里的月亮变成一杯茶。':
+                '写下想法或简报。比如，打开茶礼盒，月亮就升起来。'}/>
+            {dropping&&<div className="bs-drop"><Icon name="upload" size={24}/>松开添加文件</div>}
+          </div>
+          <div className="entry-tools">
+            {!s&&<>
+              <input type="file" ref={picker} hidden multiple accept={accept}
+                onChange={e=>{attach(e.target.files);e.target.value=''}}/>
+              <button className="btn" title="上传图片或简报，也可直接拖入输入框" onClick={()=>picker.current?.click()}>
+                <Icon name="upload"/>上传文件
+              </button>
+            </>}
+            <button className="btn" onClick={()=>setTab('catalog')}><Icon name="image"/>图库选图</button>
+            <button className="btn" onClick={()=>setTab('ai')}>
+              <Sparkles size={16} strokeWidth={1.6} aria-hidden="true"/>AI 找参考
+            </button>
+            <button className="link-btn" data-reserve={!showDirection||undefined}
+              aria-expanded={hasDirection} aria-controls="bs-direction" onClick={()=>setDirectionOpen(!hasDirection)}>
+              {hasDirection?'收起创意方向':draft.seed?'查看创意方向':'补充创意方向'}
+            </button>
+          </div>
+          {!!files.length&&<div>
+            {files.map((f,i)=><Upload key={i} file={f} remove={()=>{setFiles(files.filter((_,k)=>i!==k));edit({})}}/>)}
+            {!inputIssue&&<small>保存后附件固定，简报会转为文字。</small>}
+          </div>}
+          {inputIssue&&<p className="bs-warning" role="alert">{inputIssue}</p>}
+          {!!s?.uploads.length&&<div className="bs-row bs-files">{s.uploads.map(f=>
+            <button key={f.id} className="bs-thumb" title={f.name} aria-label={'查看上传图 '+f.name}
+              onClick={()=>viewUpload(f)}><img alt={f.name} src={f.url}/></button>)}<small>每轮使用</small></div>}
           <label id="bs-direction" hidden={!hasDirection} className="bs-field">
             <span>{rounds.length?'本轮创意方向':'指定创意方向'} <small>选填</small></span>
             <textarea rows={2} maxLength={6000} value={draft.seed} onChange={e=>edit({seed:e.target.value})}
-              placeholder="例如，所有方案都用茶汤的倒影来表现月亮。留空由 AI 构思。"/>
+              placeholder="比如，只用茶汤的倒影表现月亮。"/>
           </label>
           {!hasDirection&&!!draft.seed&&<button className="bs-seed-summary" onClick={()=>setDirectionOpen(true)}>
             <b>创意方向</b><span>{draft.seed}</span></button>}
-        </section>
-        <section className="bs-library-entry">
-          <div className="bs-line">
-            <div>
-              <h2>参考图库 <small>{draft.refs.length?'已选 '+draft.refs.length+' 张':'可选'}</small></h2>
-              <p className="bs-hint">{draft.refs.length?'参考图只用于本轮。想沿用到下一轮，可以锁定。':
-                '自己挑图可以直接开始。写下想法或上传资料后，AI 可为'+(draft.target==='kv'?'主视觉':'包装设计')+'推荐图片。'}</p>
-            </div>
-            <div className="bs-row">
-              <button className="bs-outline" onClick={()=>setTab('catalog')}><Icon name="image"/>自己挑图</button>
-              <button className="bs-outline" onClick={()=>setTab('ai')}>AI 找参考 <Icon name="arrow" size={15}/></button>
-            </div>
-          </div>
           {!!draft.refs.length&&<div className="bs-row bs-selection">
             {draft.refs.map(r=><div key={r.id} className="bs-small-ref">
               <button className="bs-ref-open" aria-label={'查看已选参考 '+r.title} onClick={()=>setTab('refs')}>
@@ -316,42 +349,41 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
               <button className="bs-ref-remove" aria-label={'移除参考 '+r.title}
                 onClick={()=>edit({refs:draft.refs.filter(x=>x.id!==r.id)})}>×</button>
             </div>)}
-            <button onClick={()=>setTab('refs')}>编辑借鉴点与锁定 →</button>
+            <button onClick={()=>setTab('refs')} className="link-btn">编辑参考 · {draft.refs.length} 张</button>
           </div>}
-        </section>
-      </fieldset>
-      {!empty&&<div className="bs-row bs-save">
-        <button disabled={freeze||!!inputIssue} onClick={()=>save()}>保存会话</button>
-        <button disabled={!!finding} onClick={()=>inspect(true)}>预览与导出</button>
-      </div>}
+        </fieldset>
+        {(error||pollError)&&<p className="bs-warning" role="alert">{error||pollError}</p>}
+        {success&&<small role="status">{success}</small>}
+        <div className="bs-submit">
+          <button className="btn btn-dark btn-xl" disabled={!canStart} onClick={()=>ask({kind:'start'})}>
+            {rounds.length>0&&modes[mode]+' · '}生成 10 张{draft.target==='kv'?'主视觉':'包装效果图'} <Icon name="arrow" size={18}/>
+          </button>
+        </div>
+        <div className="bs-line bs-save" data-reserve={empty||undefined}>
+          <button className="link-btn" disabled={freeze||!!inputIssue} onClick={()=>save()}>保存会话</button>
+          <button className="link-btn" disabled={!!finding} onClick={()=>inspect(true)}>预览与导出</button>
+        </div>
+      </div>
       <References key={version} inputVersion={inputVersion} tab={tab} setTab={setTab} draft={draft} finding={finding} setFinding={v=>{say('');setFinding(v)}}
         session={s} files={files} inputIssue={inputIssue} change={refs=>edit({refs})} busy={freeze}/>
     </main>:<main className="bs-main">
       <BrainstormGallery session={s} selected={selected} select={select} busy={busy} error={error} favorite={favorite}
         retry={(round,piece)=>ask({kind:'retry',round,piece})} adopt={(piece,round)=>ask({kind:'adopt',piece,round})} edit={openSetup}/>
     </main>}
-    <footer className={setup?'bs-bottom bs-setup-bottom':'bs-bottom'}>
+    {!setup&&<footer className="bs-bottom">
       {(error||pollError)&&<p className="bs-warning" role="alert">{error||pollError}</p>}
       {success&&<small role="status">{success}</small>}
       <div className="bs-line">
-        {finding?<><small role="status"><i className="dot dot-live"/>AI 正在找图，已发出的请求可能产生费用。</small>
-          <button className="bs-outline" onClick={()=>{finding.abort();setFinding(undefined);say('已中止找图')}}>中止找图</button></>:
-        active?<><div role="status"><i className="dot dot-live"/>第 {active.number} 轮　已生成 {completed} / 10
+        {active?<><div role="status"><i className="dot dot-live"/>第 {active.number} 轮　已生成 {completed} / 10
           <progress max={10} value={completed}/></div>
           <button disabled={busy} className="bs-outline" onClick={()=>action({action:'stop'})}>停止生成</button></>:
-        setup?<><div className="bs-feedback" aria-live="polite">
-            <strong>{busy?'正在处理…':inputIssue?'请检查附件':missing||summary}</strong>
-            <small>{settings&&'首次请先设置「模型与 API」。'}调用模型可能产生费用。</small>
-          </div>
-          <button className="bs-primary" disabled={freeze||empty||!!missing||!!inputIssue} onClick={()=>ask({kind:'start'})}>
-            {rounds.length>0&&modes[mode]+' · '}生成 10 张{draft.target==='kv'?'主视觉':'包装效果图'} <Icon name="arrow"/></button></>:
         <><div className="bs-row"><span>勾选 {selected.length} / {maxParents}</span>
           {!!selected.length&&<><button onClick={()=>select([])}>清空</button>
             <button disabled={busy} onClick={()=>favorite(selected,true)}>收藏勾选作品</button></>}</div>
           <div className="bs-row"><small>心形只收藏，勾选参与下一轮</small>
-            <button disabled={busy} className="bs-primary" onClick={openSetup}>准备下一轮 <Icon name="arrow"/></button></div></>}
+            <button disabled={busy} className="btn btn-dark bs-primary" onClick={openSetup}>准备下一轮 <Icon name="arrow"/></button></div></>}
       </div>
-    </footer>
+    </footer>}
     {enlarged&&<BrainstormDialog title={enlarged.name} kind="bs-wide" close={()=>viewUpload(undefined)}>
       <img className="bs-upload-preview" src={enlarged.url} alt={enlarged.name}/>
     </BrainstormDialog>}
@@ -380,7 +412,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
           <p className="bs-muted">简报及相关图片将交给已配置的模型处理，可能产生费用。中途停止时，已发出的请求仍可能计费。</p>
         </>}
         <div className="bs-actions"><button onClick={()=>ask(undefined)}>取消</button>
-          <button className="bs-primary" onClick={go}>{{leave:'放弃修改',start:'确认生成',retry:'确认重试',adopt:'转入新提案'}[confirm.kind]}</button></div>
+          <button className="btn btn-dark bs-primary" onClick={go}>{{leave:'放弃修改',start:'确认生成',retry:'确认重试',adopt:'转入新提案'}[confirm.kind]}</button></div>
       </div></BrainstormDialog>}
   </div></div>;
 }
