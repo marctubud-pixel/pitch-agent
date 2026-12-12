@@ -1,0 +1,374 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { readInputs } from './codex-runner.mjs';
+import { createBrainstormCatalog } from './brainstorm-catalog.mjs';
+import { createBrainstormEngine } from './brainstorm-engine.mjs';
+
+const base = '/api/brainstorm';
+const mime = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
+const origin = ({brief, seed, target}) => ({brief, seed, target});
+const files = s => s.rounds.flatMap(r => r.images);
+const done = s => files(s).filter(i => i.status === 'done');
+const refView = item => ({ ...item, url: base + '/catalog/' + encodeURIComponent(item.id) });
+const label = s => (s.seed || s.brief || s.uploads[0]?.name || s.refs[0]?.title || '未命名脑暴')
+  .replace(/\s+/g, ' ').slice(0, 36);
+function imageType(bytes) {
+  if (!Buffer.isBuffer(bytes)) return;
+  if (bytes.subarray(0,8).toString('hex') === '89504e470d0a1a0a') return 'png';
+  if (bytes.subarray(0,3).toString('hex') === 'ffd8ff') return 'jpg';
+  if (bytes.toString('ascii',0,4) === 'RIFF' && bytes.toString('ascii',8,12) === 'WEBP') return 'webp';
+}
+function serve(res, bytes) {
+  res.writeHead(200, { 'Content-Type': mime[imageType(bytes)], 'Cache-Control':'no-store',
+    'X-Content-Type-Options':'nosniff', 'Cross-Origin-Resource-Policy':'same-origin',
+    'Content-Security-Policy':"default-src 'none'; sandbox" });
+  res.end(bytes);
+}
+function message(error) {
+  const detail = String(error?.message || '');
+  if (/请填写这个服务|请在菜单中保存|钥匙串|HTTP 40[13]/.test(detail))
+    return '请打开「模型与 API」，检查当前应用的文字、视觉理解及生图设置与授权。';
+  if (!detail || /\/|api[_ -]?key|bearer|sk-|token|[a-z0-9]{32}/i.test(detail))
+    return '本次调用未完成，请检查本机模型设置、登录状态和网络后重试。';
+  return detail.slice(0, 240);
+}
+function blocksFurtherRequests(error) {
+  return /请填写这个服务|请在菜单中保存|钥匙串|HTTP (?:40[12349]|429|5\d\d)|限额|限流|超过配额|额度|超时|连接服务失败|网络连接|timed out|ENOTFOUND|ECONN|rate.limit|unauthorized|quota|Codex 调用失败|参考图读取失败/i
+    .test([error?.code, error?.message].join(' '));
+}
+function interrupt(round) {
+  round.status = 'stopped';
+  round.error = '本轮已中断，已经完成的作品已保留。可手动重试剩余作品。';
+  for (const image of round.images) {
+    if (['pending','running'].includes(image.status)) image.status = 'stopped';
+  }
+}
+
+// Brainstorming never advances the seven-stage pipeline. Only an explicit
+// client handoff can turn selected images into a new project draft.
+export function createBrainstorm({root, db, check, body, parseAttachments,
+  catalog = createBrainstormCatalog(), engine = createBrainstormEngine()}) {
+  const home = join(root, 'brainstorm');
+  const jobs = new Map(), editing = new Set(), requests = new Set();
+  let closed = false;
+  db.exec('CREATE TABLE IF NOT EXISTS brainstorm_sessions(id TEXT PRIMARY KEY, title TEXT, updatedAt TEXT, state TEXT)');
+  const put = db.prepare('INSERT OR REPLACE INTO brainstorm_sessions VALUES (?, ?, ?, ?)');
+  const get = db.prepare('SELECT state FROM brainstorm_sessions WHERE id=?');
+  const list = db.prepare('SELECT id,title,updatedAt FROM brainstorm_sessions ORDER BY updatedAt DESC, rowid DESC');
+  function save(s) {
+    check(!closed, '工作台正在关闭', 503);
+    s.title = label(s);
+    s.updatedAt = new Date().toISOString();
+    put.run(s.id, s.title, s.updatedAt, JSON.stringify(s));
+  }
+  for (const row of db.prepare("SELECT state FROM brainstorm_sessions WHERE state LIKE '%\"status\":\"running\"%'").all()) {
+    const s = JSON.parse(row.state);
+    for (const round of s.rounds) if (round.status === 'running') interrupt(round);
+    save(s);
+  }
+
+  function field(value, max = 500) {
+    check(typeof value === 'string' && value.length <= max, '内容格式无效或超出 ' + max + ' 字');
+    return value.trim();
+  }
+  function inputs(input) {
+    const target = input.target ?? 'kv';
+    check(['kv','packaging'].includes(target), '请选择 KV 或包装');
+    return { brief: field(input.brief ?? '', 150000), seed: field(input.seed ?? '', 6000), target };
+  }
+  function ids(value, max) {
+    check(Array.isArray(value) && value.length <= max && value.every(v => typeof v === 'string' && v.length <= 128)
+      && new Set(value).size === value.length, '选择数量或编号无效');
+    return value;
+  }
+  function asset(s, bytes) {
+    const format = imageType(bytes);
+    check(format, '图片格式无效，请使用 PNG、JPEG 或 WebP');
+    const id = randomUUID();
+    writeFileSync(join(home,s.id,id + '.' + format), bytes, {flag:'wx', mode:0o600});
+    return {id, format, url:base + '/' + s.id + '/files/' + id};
+  }
+  const pathOf = (s, file) => join(home,s.id,(file.assetId ?? file.id) + '.' + file.format);
+  async function temporary(fn) {
+    mkdirSync(home, {recursive:true, mode:0o700});
+    const dir = mkdtempSync(join(home,'.request-'));
+    try { return await fn(dir); }
+    finally { rmSync(dir, {recursive:true, force:true}); }
+  }
+  async function intake(input, signal) {
+    const s = inputs(input);
+    const uploads = parseAttachments(input.uploads ?? [], [], 'brainstorm');
+    const docs = uploads.filter(f => !/\.(png|jpe?g|webp)$/i.test(f.name));
+    const pictures = uploads.filter(f => !docs.includes(f));
+    check(pictures.length <= 4, '最多可上传 4 张图片');
+    for (const f of pictures) check(imageType(f.bytes), '图片格式无效，请使用 PNG、JPEG 或 WebP');
+    if (docs.length) {
+      const texts = await temporary(async dir => {
+        const attachments = docs.map(({name,bytes}) => {
+          writeFileSync(join(dir,name), bytes, {flag:'wx', mode:0o600});
+          return { name };
+        });
+        try { return (await readInputs(dir, {attachments}, 'brief', signal)).texts; }
+        catch (err) { check(false, message(err)); }
+      });
+      s.brief = field([s.brief,...texts.map(t => t.name + '\n' + t.text)].filter(Boolean).join('\n\n'),150000);
+    }
+    signal.throwIfAborted();
+    return {s,pictures};
+  }
+  async function create(input, signal) {
+    const {s,pictures} = await intake(input,signal);
+    Object.assign(s,{id:randomUUID(), refs:[], favorites:[], rounds:[]});
+    mkdirSync(join(home,s.id), {recursive:true, mode:0o700});
+    s.uploads = pictures.map(({name,bytes}) => ({name,...asset(s,bytes)}));
+    save(s);
+    return s;
+  }
+  async function references(s, items, signal) {
+    check(Array.isArray(items), '参考图列表无效');
+    ids(items.map(i => i?.id),8);
+    const known = [...s.refs,...s.rounds.flatMap(r => r.refs)];
+    const refs = [];
+    for (const item of items) {
+      let saved = known.find(r => r.id === item.id);
+      if (!saved) {
+        const entry = await catalog.read(item.id);
+        signal.throwIfAborted();
+        check(entry, '这张参考已不可用，请重新选择', 404);
+        const {id:assetId,format,url} = asset(s,entry.bytes);
+        saved = {...entry.item,assetId,format,url};
+      }
+      refs.push({...saved, take:field(item.take ?? saved.take,1000), avoid:field(item.avoid ?? saved.avoid,1000),
+        locked:item.locked === true});
+    }
+    return refs;
+  }
+  async function recommend(input, signal) {
+    const {s,pictures} = await intake(input,signal);
+    const current = input.sessionId && load(field(input.sessionId,100));
+    const options = {...s, breadth:input.breadth ?? 'close', exclude:ids(input.exclude ?? [], 500)};
+    check(['close','adjacent','cross','random'].includes(options.breadth), '请选择发散范围');
+    const result = await catalog.recommend(options);
+    check(result.available, '本机图库暂不可用，若正同步请稍后重试', 503);
+    if (!result.items.length) return {available:true,items:[]};
+    return temporary(async dir => {
+      const uploads = current ? current.uploads.map(f => ({...f,path:pathOf(current,f)})) :
+        pictures.map(({name,bytes}) => {
+          const id = randomUUID(), path = join(dir,id + '.' + imageType(bytes));
+          writeFileSync(path,bytes,{flag:'wx',mode:0o600});
+          return {id,name,path};
+        });
+      const items = [];
+      for (const item of result.items) {
+        signal.throwIfAborted();
+        const entry = await catalog.read(item.id);
+        if (!entry) continue;
+        const path = join(dir,randomUUID() + '.' + imageType(entry.bytes));
+        writeFileSync(path,entry.bytes,{flag:'wx',mode:0o600});
+        items.push({...item,path});
+      }
+      check(items.length >= 3, '可用参考不足三张，请减少排除项或改用手选', 409);
+      let selection;
+      try { selection = await engine.recommend({...options,uploads,items,dir,signal}); }
+      catch (error) { check(false,message(error),502); }
+      const found = [];
+      for (const choice of selection) {
+        const item = result.items.find(i => i.id === choice.id);
+        if (!item || found.some(i => i.id === choice.id)) continue;
+        found.push({...refView(item),take:field(choice.take ?? item.take,1000),avoid:field(choice.avoid ?? item.avoid,1000)});
+      }
+      return {available:true,items:found.slice(0,8)};
+    });
+  }
+
+  function schedule(s, round) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    jobs.set(s.id, {s,round,controller});
+    // The HTTP response includes the immutable input snapshot before any model work.
+    setImmediate(async () => {
+      if (signal.aborted) return;
+      try {
+        const local = file => ({...file, path:pathOf(s,file)});
+        const prior = done(s);
+        const parents = round.parentIds.map(id => local(prior.find(image => image.id === id)));
+        const refs = round.refs.map(local);
+        const common = {...origin(round), mode:round.mode, roundNumber:round.number,
+          uploads:s.uploads.map(local), signal};
+        if (!round.images.length) {
+          const plan = await temporary(dir => engine.plan({...common,dir,parents,refs}));
+          signal.throwIfAborted();
+          check(Array.isArray(plan) && plan.length === 10, '需要完整的 10 个方向，请重试');
+          round.images = plan.map(concept => ({...concept, id:randomUUID(), status:'pending'}));
+          save(s);
+        }
+        // Serial drawing keeps the local model bridge cancellable and bounds spend on failure.
+        for (const image of round.images) {
+          signal.throwIfAborted();
+          if (image.status !== 'pending') continue;
+          image.status = 'running';
+          save(s);
+          try {
+            const bytes = await temporary(dir => engine.draw({...common, dir, concept:image,
+              parents:parents.filter(p => image.parentIds.includes(p.id)),
+              refs:refs.filter(r => image.refIds.includes(r.id))}));
+            signal.throwIfAborted();
+            const file = asset(s,bytes);
+            Object.assign(image, {status:'done', assetId:file.id, format:file.format, url:file.url});
+          } catch (error) {
+            signal.throwIfAborted();
+            image.status = 'failed';
+            image.error = message(error);
+            if (blocksFurtherRequests(error)) {
+              interrupt(round);
+              round.error = image.error + ' 已暂停后续出图。';
+              return;
+            }
+          }
+          save(s);
+        }
+        const count = round.images.filter(i => i.status === 'done').length;
+        round.status = count === 10 ? 'done' : count ? 'partial' : 'failed';
+        if (count < 10) round.error = round.images.find(i => i.error)?.error || '部分作品未完成';
+      } catch (error) {
+        if (signal.aborted) return;
+        interrupt(round);
+        round.status = 'failed';
+        round.error = message(error);
+      } finally {
+        if (!signal.aborted) {
+          jobs.delete(s.id);
+          save(s);
+        }
+      }
+    });
+  }
+  function stop({s,round,controller}) {
+    controller.abort();
+    jobs.delete(s.id);
+    interrupt(round);
+    save(s);
+  }
+  function load(id) {
+    const current = jobs.get(id);
+    if (current) return current.s;
+    const row = get.get(id);
+    check(row, '脑暴记录不存在',404);
+    return JSON.parse(row.state);
+  }
+  async function change(s, input, signal) {
+    const job = jobs.get(s.id);
+    if (input.action === 'stop') {
+      check(job, '当前没有运行中的脑暴',409);
+      stop(job);
+      return;
+    }
+    if (input.action === 'favorite') {
+      check(typeof input.selected === 'boolean' && done(s).some(i => i.id === input.id), '请选择已完成的作品');
+      const selected = new Set(s.favorites);
+      if (input.selected) selected.add(input.id);
+      else selected.delete(input.id);
+      s.favorites = [...selected];
+      save(s);
+      return;
+    }
+    check(!job, '请等待本轮结束或先停止本轮',409);
+    if (input.action === 'retry') {
+      const r = s.rounds.find(r => r.id === input.roundId);
+      check(r && ['failed','partial','stopped'].includes(r.status), '本轮无需重试',409);
+      const todo = r.images.filter(i => (!input.id || i.id === input.id) && ['failed','stopped'].includes(i.status));
+      check(todo.length || (!input.id && !r.images.length), '没有可重试的作品',409);
+      for (const image of todo) {
+        image.status = 'pending';
+        delete image.error;
+      }
+      r.status = 'running';
+      delete r.error;
+      save(s);
+      schedule(s,r);
+      return;
+    }
+    check(['save','start'].includes(input.action), '未知脑暴操作');
+    const draft = inputs({...origin(s), ...input});
+    const refs = await references(s,input.refs ?? s.refs,signal);
+    signal.throwIfAborted();
+    if (input.action === 'save') {
+      Object.assign(s, draft, {refs});
+      save(s);
+      return;
+    }
+    const {mode} = input;
+    check(['free','extend','mix','deepen'].includes(mode), '请选择发散方式');
+    // Never infer parents from favorites or prior rounds. Even a stale client
+    // sending selections with a free request must not leak those into the prompt.
+    const parentIds = mode === 'free' ? [] : ids(input.parentIds,10);
+    const available = new Set(done(s).map(i => i.id));
+    check(parentIds.every(id => available.has(id)), '母图必须来自当前脑暴已完成的作品');
+    check(mode === 'free' || (mode === 'deepen' ? parentIds.length === 1 : parentIds.length >= (mode === 'mix' ? 2 : 1)),
+      '延伸至少选一张，融合至少两张，深化只选一张');
+    check(draft.brief || draft.seed || refs.length || s.uploads.length || parentIds.length, '请先输入创意起点或选择参考图');
+    const round = {id:randomUUID(), number:s.rounds.length + 1, ...draft, refs, mode, parentIds,
+      status:'running', images:[]};
+    s.rounds.push(round);
+    Object.assign(s, draft, { refs:refs.filter(item => item.locked) });
+    save(s);
+    schedule(s,round);
+  }
+  async function handle({req,res,parts,send}) {
+    const [, , id, operation, fileId] = parts;
+    const read = req.method === 'GET';
+    check(read || req.method === 'POST', '不支持该操作',405);
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    requests.add(controller);
+    res.once('close',abort);
+    try {
+      const input = read ? null : await body(req);
+      controller.signal.throwIfAborted();
+      if (!id) {
+        if (read) return send(200,{sessions:list.all()});
+        return send(201,{session:await create(input,controller.signal)});
+      }
+      if (id === 'catalog' && read) {
+        if (!operation) {
+          const query = new URL(req.url,'http://localhost').searchParams;
+          const result = await catalog.search(Object.fromEntries(query));
+          return send(200,{...result,items:result.items.map(refView)});
+        }
+        const entry = parts.length === 4 && await catalog.read(operation);
+        check(entry,'参考图不存在',404);
+        return serve(res,entry.bytes);
+      }
+      if (id === 'recommend' && !read && !operation)
+        return send(200,await recommend(input,controller.signal));
+      const s = load(id);
+      if (operation) {
+        check(read && operation === 'files' && parts.length === 5, '文件不存在',404);
+        const file = [...s.uploads,...done(s),...s.refs,...s.rounds.flatMap(r => r.refs)]
+          .find(f => (f.assetId ?? f.id) === fileId);
+        check(file,'文件不存在',404);
+        return serve(res,readFileSync(pathOf(s,file)));
+      }
+      if (!read) {
+        check(!editing.has(id),'上一次保存还未完成，请稍后再试',409);
+        editing.add(id);
+        try { await change(s,input,controller.signal); }
+        finally { editing.delete(id); }
+      }
+      return send(200,{session:s});
+    } finally {
+      requests.delete(controller);
+      res.off('close',abort);
+    }
+  }
+  return {
+    handle,
+    close() {
+      for (const controller of requests) controller.abort();
+      for (const job of jobs.values()) stop(job);
+      closed = true;
+      catalog.close();
+    },
+  };
+}

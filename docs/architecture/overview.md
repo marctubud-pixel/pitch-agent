@@ -6,6 +6,14 @@
 
 # 夜航本机入口
 
+### 独立创意脑暴
+
+本机前端 `#/brainstorm` 独立于两种提案模式。入口可从首页、简报草稿或当前项目打开。草稿和项目会带入文字、简报附件和已指定的提案类型。仅在用户采用时把一张作品、创意说明和简报交回新建页，后续沿用原有提案流程。
+
+`tools/nightflight/service.mjs` 在本机及同源校验后分派 `/api/brainstorm`。个人网关拒绝转发此路径。`brainstorm.mjs` 在同一份 SQLite 的独立表 `brainstorm_sessions` 存储会话、轮次快照、收藏和作品关系。图片在数据目录下的 `brainstorm/<会话编号>/`，只按会话已登记编号读取。一个会话只运行一轮，停止和退出均保留成片，重启不会自动继续付费操作。
+
+`brainstorm-catalog.mjs` 只读本地 WorkBot 审核通过的预览，写入期间暂时停用。`brainstorm-engine.mjs` 复用模型适配器，为选图、十案策划与逐张创作分别构造输入。自由发散只使用当轮起点、用户供图和明确参考。收藏与母图独立。图库参考默认一次有效，锁定后才自动跨轮。详见[本机说明](../development/nightflight-local.md)。
+
 夜航的视觉采用动作调用同一排版入口。包装和 KV 使用[客户逐页编稿与排版交接](../plans/客户提案结构与排版交接_试行.md)：服务筛选采用稿，适配器绑定本版证据及逐页材料，Deck Studio 编译后同时保存带物理页码的逐页稿、预览和 PPTX。其他任务保留原有排版路径。
 
 `tools/nightflight/manuscript.mjs` 从同版阶段原件取材，核对策略正文及采用图，调用夜航读图模型。DeepSeek 按 [ppt-slide-script v4](../../skills/ppt-slide-script/SKILL.md) 写逐页稿。编稿校验区分印刷规格、实物与线描，排除图注中的无关计数。服务保存 Markdown 或供排版使用的逐页数据以及实际请求和回执。Deck Studio 绑定同批 PPTX、预览和逐页图。[本地终审](../../tools/nightflight/final-review.mjs) 读取这批原生证据，执行三岗、精修和复验，服务绑定原稿、精修版及提案人验收。

@@ -183,6 +183,7 @@ type RefinedReview = {
 
 export type DeckStyle = 'bento' | 'editorial' | 'consulting';
 export interface Project extends Summary {
+  proposalKind?: 'kv' | 'packaging';
   briefScope?: {status: 'accepted' | 'unclear' | 'unsupported'; types: string[]; reason: string};
   finalReturn?:{returnStage:StageId;reason:string};
   finalReview?: RefinedReview | {outcome: 'pass' | 'return'; reason: string};
@@ -222,7 +223,7 @@ export interface Project extends Summary {
   directions: string[];
   choice?: string;
   error?: string;
-  attachments?: Asset[];
+  attachments?: (Asset & {visualOnly?: boolean})[];
   feedback?: { text: string; at: string }[];
 }
 export type Action = 'confirm_brief' | 'message' | 'choice' | 'retry' | 'adopt' | 'render_manuscript' | 'research_again' | 'research_continue' | 'research_digest' | 'accept_final' | 'deck_style';
@@ -267,12 +268,12 @@ export function phase(p: Project, s: StageId) {
 export const stageLabel = (p: Project, s: StageId) =>
   s === p.stage ? projectStatus(p) : phase(p, s) === 'done' ? '已完成' : '未开始';
 export const endpoint = (id: string) => '/api/projects/' + encodeURIComponent(id);
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const r = await fetch(
     path,
     body === undefined
-      ? { cache: 'no-store' }
-      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      ? { cache: 'no-store', signal }
+      : { signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
   );
   const data = await r.json().catch(() => ({ error: '本地服务未返回项目数据' }));
   if (!r.ok || data.error)

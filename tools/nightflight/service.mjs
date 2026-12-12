@@ -1,6 +1,7 @@
 import {macroResearchGaps,pickAutoVisualAdoption} from './auto-pipeline.mjs';
 import {automaticResearchGaps,hasCategoryImage} from './research-sources.mjs';
 import {validBriefScope} from './brief-intake.mjs';
+import {createBrainstorm} from './brainstorm.mjs';
 import {libraryRequest} from './library.mjs';
 import {validateResearchDigest, validateStrategyAdvice} from './research-digest.mjs';
 import {isManuscriptSupport, manuscriptArtifact} from './manuscript.mjs';
@@ -220,7 +221,7 @@ const mime = {
 const execFileAsync = promisify(execFile);
 const finalEditionHelper = fileURLToPath(new URL('./final-edition.py', import.meta.url));
 
-export function createNightflight({ root, runStage, runLayout, runManuscript }) {
+export function createNightflight({ root, runStage, runLayout, runManuscript, brainstormEngine, brainstormCatalog }) {
   root = resolve(root);
   const view = p => ({...publicView(p), canWriteManuscript:typeof runManuscript === 'function'});
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -236,6 +237,8 @@ export function createNightflight({ root, runStage, runLayout, runManuscript }) 
   db.exec(`CREATE TABLE IF NOT EXISTS project_events(project_id TEXT NOT NULL,entry TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS events_by_project ON project_events(project_id);
     CREATE TABLE IF NOT EXISTS artifact_texts(hash TEXT PRIMARY KEY,text TEXT NOT NULL)`);
+  const brainstorm = createBrainstorm({root, db, check, body, parseAttachments,
+    engine:brainstormEngine, catalog:brainstormCatalog});
   const eventOffset = Symbol('loaded events');
   function hydrate(raw) {
     const project=JSON.parse(raw);
@@ -862,7 +865,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript }) 
     }
   function parseAttachments(attachments, existing = [], scope = 'project') {
     check(Array.isArray(attachments) && attachments.length <= 32, '单次最多 32 个附件');
-    const isImage = (a) => /\.(png|jpe?g)$/i.test(a.name);
+    const isImage = (a) => /\.(png|jpe?g)$/i.test(a.name) || (scope === 'brainstorm' && /\.webp$/i.test(a.name));
     check(
       scope !== 'project' || [...existing.filter((a) => a.kind === 'attachment' && !a.visualOnly), ...attachments].filter(isImage).length <= 4,
       '一个项目最多上传四张参考图',
@@ -875,7 +878,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript }) 
       check(!names.has(key), '附件文件名重复：' + name);
       names.add(key);
       check(typeof a.data === 'string' && a.data.length && a.data.length % 4 === 0, '附件内容为空或损坏');
-      check(/\.(md|txt|pdf|docx|pptx|png|jpe?g)$/i.test(name), '不支持的附件格式');
+      check(/\.(md|txt|pdf|docx|pptx)$/i.test(name) || isImage(a), '不支持的附件格式');
       const bytes = Buffer.from(a.data, 'base64');
       check(bytes.toString('base64') === a.data, '附件编码错误');
       total += bytes.length;
@@ -1174,6 +1177,10 @@ export function createNightflight({ root, runStage, runLayout, runManuscript }) 
       if (req.method === 'POST')
         check(req.headers.origin === 'http://' + host, '请求必须来自当前工作台', 403);
       const parts = new URL(req.url, 'http://' + host).pathname.split('/').filter(Boolean);
+      if (parts[0] === 'api' && parts[1] === 'brainstorm') {
+        await brainstorm.handle({req,res,parts,send});
+        return;
+      }
       if (parts[0] === 'api' && parts[1] === 'library') {
         await libraryRequest({db,req,res,parts,send,body,filename,check,randomUUID});
         return;
@@ -1230,6 +1237,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript }) 
     handle,
     close() {
       closing = true;
+      brainstorm.close();
       for (const abort of jobs.values()) abort.abort();
       if (!jobs.size) { db.close(); lease.close(); }
     },

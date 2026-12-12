@@ -52,6 +52,9 @@ export function createPortal({origin, account, salt, verifier, upstreamPort = 44
     try {
       if (req.headers.host !== site.host || !req.url.startsWith('/') || req.url.startsWith('//')) return res.writeHead(403).end();
       const path = new URL(req.url,origin).pathname;
+      // The local creative catalog and generation routes never cross the portal.
+      if (path.split('/').filter(Boolean).slice(0,2).join('/') === 'api/brainstorm')
+        return res.writeHead(404).end();
       const read = ['GET','HEAD'].includes(req.method);
       if (!read && (req.method !== 'POST' || req.headers.origin !== origin)) return res.writeHead(403).end();
       const now = Date.now();

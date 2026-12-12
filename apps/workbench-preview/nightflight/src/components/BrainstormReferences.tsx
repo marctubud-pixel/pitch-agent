@@ -1,0 +1,139 @@
+import { useEffect, useState } from 'react';
+import { api, encodeFile } from '../live';
+import { B, maxRefs, message, type Session, type Catalog, type Draft, type Reference } from './brainstormTypes';
+import { BrainstormDialog } from './BrainstormDialog';
+
+const tabs = { catalog:'自己挑图', ai:'AI 找参考', refs:'已选参考' };
+const breadths = { close:'同类', adjacent:'相邻品类', cross:'跨界', random:'随机' };
+const initial = { items:[], total:0, industries:[], techniques:[] };
+const uses = ['创意手法','构图','光影','氛围','材质','包装'];
+
+export default function BrainstormReferences({ draft, change, busy, session, files, inputIssue, finding, setFinding }: {
+  draft:Draft; change:(refs:Reference[])=>void; busy:boolean; session?:Session; files:File[]; inputIssue:string; finding?:AbortController; setFinding:(controller?:AbortController)=>void
+}) {
+  const [tab,setTab] = useState<keyof typeof tabs>('catalog');
+  const [catalog,setCatalog] = useState<Catalog>(initial);
+  const [industry,I] = useState(''), [technique,T] = useState(''), [q,Q] = useState('');
+  const [offset,page] = useState(0), [reading,read] = useState(true), [rep,reload] = useState(0);
+  const [breadth,widen] = useState<keyof typeof breadths>('adjacent');
+  const [picks,recommend] = useState<Reference[]>([]);
+  const [query,setQuery] = useState(''), [error,fail] = useState('');
+  const [detail,open] = useState<Reference>(), [confirm,ask] = useState(false);
+  const { refs,brief,seed,target } = draft;
+  const selected = (r:Reference) => refs.find(v=>v.id===r.id);
+  const current = detail && (selected(detail) || detail);
+  const shown = tab==='catalog' ? catalog.items : tab==='ai' ? picks : refs;
+  const full = refs.length>=maxRefs;
+  const canFind = !!(brief.trim()||seed.trim()||files.length||session?.uploads.length)&&!inputIssue;
+  const jump = (n:number) => { page(n); document.querySelector('.bs .bs-panel')?.scrollIntoView({block:'start'}) };
+  const keywords = (x:string) => { Q(x);page(0) };
+  function edit(v:Reference) { change(refs.map(r=>r.id===v.id?v:r)) }
+  function toggle(r:Reference) {
+    if (selected(r)) change(refs.filter(v=>v.id!==r.id));
+    else if (!full) change([...refs,r]);
+  }
+  useEffect(()=>{
+    if(tab!=='catalog') return;
+    let stale=false;
+    read(true);fail('');
+    const timer=setTimeout(()=>{
+      const search=new URLSearchParams({industry,technique,q,offset:String(offset),limit:'30'});
+      api<Catalog & {available?:boolean}>(B+'/catalog?'+search).then(v=>{if(!stale){setCatalog(v);if(v.available===false)fail('本机图库暂不可用，若正同步请稍后重试。')}})
+        .catch(e=>{if(!stale){fail(message(e));setCatalog(initial)}})
+        .finally(()=>{if(!stale)read(false)});
+    },q?230:0);
+    return ()=>{stale=true;clearTimeout(timer)};
+  },[industry,technique,q,offset,tab,rep]);
+
+  async function discover() {
+    if(busy||finding)return;
+    const request=new AbortController();
+    const {signal}=request;
+    setFinding(request);fail('');ask(false);
+    try {
+      const uploads=session?undefined:await Promise.all(files.map(encodeFile));
+      if(signal.aborted)return;
+      const response=await api<{items:Reference[]}>(B+'/recommend',{
+        brief:brief.trim(),seed,target,breadth,sessionId:session?.id,
+        uploads,
+        exclude:Array.from(new Set([...refs,...picks].map(x=>x.id)))
+      },signal);
+      if(signal.aborted)return;
+      recommend(response.items);setQuery(breadths[breadth]+' · '+(seed||brief||'上传资料').slice(0,55));
+    } catch(e) { if(!signal.aborted)fail(message(e)) }
+    finally { if(!signal.aborted)setFinding(undefined) }
+  }
+  function button(r:Reference) {
+    const on=!!selected(r);
+    return <button className={'bs-outline'+(on?' bs-active':'')} aria-pressed={on}
+      disabled={busy||(!on&&full)} onClick={()=>toggle(r)}>{on?'✓ 已选':'+ 选作参考'}</button>;
+  }
+  const pending = picks.filter(p=>!selected(p)).slice(0,maxRefs-refs.length);
+  return <section className="bs-panel">
+    <div className="bs-line bs-title"><h2>参考图库</h2>
+      <small>WorkBot · 选填　{refs.length} / {maxRefs}</small></div>
+    <div className="bs-tablist bs-tabs">{(Object.keys(tabs) as (keyof typeof tabs)[]).map(k=>
+      <button key={k} aria-pressed={tab===k} onClick={()=>{setTab(k);fail('')}}>{tabs[k]}{k==='refs'&&' '+refs.length}</button>)}</div>
+    {tab==='catalog'&&<div className="bs-search bs-row">
+      <input type="search" aria-label="检索图库" value={q} placeholder="搜索关键词、画面或手法" onChange={e=>keywords(e.target.value)}/>
+      <select aria-label="行业" value={industry} onChange={e=>{I(e.target.value);page(0)}}>
+        <option value="">所有行业</option>{catalog.industries.map(s=><option key={s}>{s}</option>)}</select>
+      <select aria-label="手法" value={technique} onChange={e=>{T(e.target.value);page(0)}}>
+        <option value="">所有手法</option>{catalog.techniques.map(s=><option key={s}>{s}</option>)}</select>
+      <small>{catalog.total.toLocaleString('zh')} 张</small>
+      {(q||industry||technique)&&<button onClick={()=>{keywords('');I('');T('')}}>重置</button>}
+    </div>}
+    {tab==='ai'&&<>
+      <div className="bs-line bs-tools"><div className="bs-toggle">{(Object.keys(breadths) as (keyof typeof breadths)[]).map(k=>
+        <button key={k} disabled={!!finding} aria-pressed={k===breadth} onClick={()=>widen(k)}>{breadths[k]}</button>)}</div>
+        <button className="bs-primary" disabled={busy||!!finding||!canFind} onClick={()=>ask(true)}>{finding?'正在找图…':picks.length?'换一批':'按简报找图'}</button>
+      </div>
+      {picks.length>0&&<div className="bs-line bs-tools"><small>{query}</small>
+        <button className="bs-outline" disabled={busy||!!finding||!pending.length} onClick={()=>change([...refs,...pending])}>
+          {pending.length===picks.filter(p=>!selected(p)).length?'全部加入':'加入前 '+pending.length+' 张'}</button></div>}
+    </>}
+    {tab==='refs'&&<div className="bs-line bs-tools"><small>点开图片可编辑借鉴点和限制。锁定的参考会沿用到下一轮。</small>
+      {!!refs.length&&<button disabled={busy} onClick={()=>change(refs.filter(v=>v.locked))}>移除未锁定</button>}</div>}
+    {error&&<p role="alert" className="bs-warning">{error} {tab==='catalog'&&<button onClick={()=>reload(v=>v+1)}>重试</button>}</p>}
+    {tab==='catalog'&&reading?<div className="bs-empty">正在读取图库…</div>:!shown.length&&!error?<div className="bs-empty">
+      {tab==='catalog'?(q.trim()||industry||technique?'没有匹配的图片，试试减少筛选条件。':<>本机图库暂无可预览的图片。<br/><button className="bs-outline" onClick={()=>reload(v=>v+1)}>重新读取</button></>):tab==='refs'?'还没有参考图，可以手选、让 AI 找图，或直接发散。':
+      finding?'正在根据简报挑选参考…':query?'这一批没有合适的参考，试试跨界。':canFind?'可混用自己挑选的参考。找图只会调用推荐模型。':'先写简报、创意原点或上传图片，再让 AI 找参考。'}
+    </div>:<div className="bs-refgrid">{shown.map(r=>{
+      const v=selected(r)||r;
+      return <figure key={r.id} className="bs-ref" data-id={r.id}>
+        <button className="bs-image" aria-label={'查看参考 '+v.title} aria-pressed={!!selected(r)} onClick={()=>open(r)}>
+          <img src={r.url} loading="lazy" alt={r.title}/></button>
+        <figcaption className="bs-line"><span title={v.title}>{v.title||v.technique||v.id}</span>{button(r)}</figcaption>
+        {tab!=='catalog'&&v.take&&<small className="bs-clamp">{v.take}</small>}
+        {selected(r)&&<div className="bs-row bs-tight"><button onClick={()=>open(r)}>编辑借鉴点</button>
+          <button aria-pressed={!!v.locked} disabled={busy} onClick={()=>edit({...v,locked:!v.locked})}>{v.locked?'已锁定':'锁定'}</button></div>}
+      </figure>
+    })}</div>}
+    {tab==='catalog'&&catalog.total>30&&<div className="bs-row bs-pages">
+      <button disabled={offset===0||reading} onClick={()=>jump(offset-30)}>← 上一页</button>
+      <span>{1+offset/30} / {Math.ceil(catalog.total/30)}</span>
+      <button disabled={offset+30>=catalog.total||reading} onClick={()=>jump(offset+30)}>下一页 →</button></div>}
+    {confirm&&<BrainstormDialog title="按简报找图" close={()=>ask(false)}>
+      <div className="bs-pad">将使用当前简报、创意原点及上传的附件，从图库中寻找{breadths[breadth]}参考。推荐会调用模型，可能产生费用。
+        <div className="bs-actions"><button onClick={()=>ask(false)}>取消</button><button className="bs-primary" onClick={discover}>确认找图</button></div>
+      </div></BrainstormDialog>}
+    {current&&<BrainstormDialog kind="bs-wide" title="查看参考" close={()=>open(undefined)}>
+      <div className="bs-reference-detail"><img src={current.url} alt={current.title}/>
+        <div className="bs-pad"><h3>{current.title}</h3>
+          <small>{[current.industry,current.technique,current.tags].filter(Boolean).join(' · ')}</small>
+          <div className="bs-line bs-tools">{button(current)}
+            {/^https?:\/\//i.test(current.source)&&<a href={current.source} target="_blank" rel="noopener noreferrer">查看原出处 ↗</a>}</div>
+          {selected(current)?<>
+            <label className="bs-field"><span>借鉴点</span>
+              <textarea rows={3} maxLength={1000} disabled={busy} value={current.take||''} placeholder="比如，只借构图中的尺度反差" onChange={e=>edit({...current,take:e.target.value})}/></label>
+            <div className="bs-row bs-tight">{uses.map(u=><button key={u} className="bs-outline" disabled={busy||current.take?.includes(u)}
+              onClick={()=>edit({...current,take:[current.take,u].filter(Boolean).join('、')})}>{u}</button>)}</div>
+            <label className="bs-field"><span>避开</span><textarea rows={2} maxLength={1000} disabled={busy} value={current.avoid||''}
+              placeholder="原图的品牌、文字与特定图案" onChange={e=>edit({...current,avoid:e.target.value})}/></label>
+            <label className="bs-row bs-tools"><input type="checkbox" checked={!!current.locked} disabled={busy}
+              onChange={e=>edit({...current,locked:e.target.checked})}/>锁定，后续轮次继续使用</label>
+          </>:<><p>{current.take}</p><small>{full?'已达到本轮参考上限，先移除一张。':'选作参考后可编辑借鉴点与限制。'}</small></>}
+          <div className="bs-actions"><button className="bs-primary" onClick={()=>open(undefined)}>完成</button></div>
+        </div></div></BrainstormDialog>}
+  </section>;
+}

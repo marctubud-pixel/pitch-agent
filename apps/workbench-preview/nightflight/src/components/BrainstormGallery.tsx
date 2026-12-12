@@ -1,0 +1,116 @@
+import { useState } from 'react';
+import { BrainstormDialog, DownloadText } from './BrainstormDialog';
+import { code, maxParents, modes, note, type Session, type Piece, type Round } from './brainstormTypes';
+
+const states = { running:'生成中', pending:'排队中', stopped:'已停止', failed:'未完成', done:'完成', partial:'部分完成' };
+export function BrainstormGallery({ session:s, selected, select, busy, error, retry, favorite, adopt, edit }: {
+  session:Session; selected:string[]; select:(ids:string[])=>void; busy:boolean; error:string;
+  retry:(round:Round,piece?:Piece)=>void; favorite:(ids:string[])=>void; adopt:(piece:Piece,round:Round)=>void; edit:()=>void
+}) {
+  const [roundId,view]=useState('latest'), [pure,blind]=useState(true);
+  const [pair,compare]=useState<string[]>([]), [show,open]=useState<string[]>([]);
+  const [zoom,enlarge]=useState(''), [info,explain]=useState(false);
+  const latest=s.rounds.at(-1)!;
+  const history=s.rounds.flatMap(round=>round.images.map((piece,index)=>({piece,round,n:code((round.number-1)*10+index)})));
+  const get=(id:string)=>history.find(h=>h.piece.id===id);
+  const round=s.rounds.find(r=>r.id===roundId) || latest;
+  const special=roundId==='favorites'||roundId==='selected';
+  const list=history.filter(h=>roundId==='favorites'?s.favorites.includes(h.piece.id):roundId==='selected'?selected.includes(h.piece.id):round===h.round);
+  const done=list.filter(h=>h.piece.status==='done'&&h.piece.url);
+  const [active]=show;
+  const running=s.rounds.some(r=>r.status==='running');
+  const label=(id:string)=>get(id)?.n||id;
+  function display(ids:string[]){open(ids);enlarge('');explain(!pure)}
+  function move(delta:number){
+    if(done.length&&show.length===1)display([done[(done.findIndex(v=>v.piece.id===active)+delta+done.length)%done.length].piece.id]);
+  }
+  function toggle(id:string) {
+    const ids=pair.includes(id)?pair.filter(v=>v!==id):[...pair.slice(0,1),id];
+    compare(ids);if(ids.length===2)display(ids);
+  }
+  function controls(id:string) {
+    const picked=selected.includes(id),saved=s.favorites.includes(id);
+    return <div className="bs-row bs-tight bs-picks">
+      <label title="作为下一轮母图"><input type="checkbox" checked={picked} aria-label={'勾选 '+label(id)}
+        disabled={!picked&&selected.length>=maxParents} onChange={()=>select(picked?selected.filter(v=>v!==id):[...selected,id])}/></label>
+      <button className="bs-fav" title={saved?'移出候选':'收藏为候选'} disabled={busy} aria-label={'候选收藏 '+label(id)} aria-pressed={saved}
+        onClick={()=>favorite([id])}>{saved?'♥':'♡'}</button>
+      <button title="加入并排比较" aria-label={'比较 '+label(id)} aria-pressed={pair.includes(id)} onClick={()=>toggle(id)}>对比</button>
+    </div>
+  }
+  const fmt=(ids:string[])=>ids.map(id=>{const v=get(id);return v?'#'+v.n+'　'+v.piece.title+'\n'+v.piece.idea:''}).join('\n\n');
+  const canRetry=['failed','stopped','partial'].includes(round.status);
+  return <section className="bs-gallery">
+    <div className="bs-line bs-title">
+      <div className="bs-row"><h1 title={s.title}>{s.title||'脑暴作品'}</h1>
+        <select aria-label="选择轮次" value={roundId} onChange={e=>view(e.target.value)}>
+          <option value="latest">最新 · 第 {latest.number} 轮</option>
+          {s.rounds.slice(0,-1).reverse().map(r=><option key={r.id} value={r.id}>第 {r.number} 轮</option>)}
+          <option value="selected">已勾选 {selected.length}</option>
+          <option value="favorites">候选收藏 {s.favorites.length}</option>
+        </select></div>
+      <button className="bs-outline" onClick={edit}>查看创意原点</button>
+    </div>
+    <div className="bs-line bs-tabs">
+      <div className="bs-tablist">{[['latest','本轮'],['selected','已勾选 '+selected.length],['favorites','候选收藏 '+s.favorites.length]].map(([key,t])=>
+        <button key={key} aria-pressed={roundId===key} onClick={()=>view(key)}>{t}</button>)}</div>
+      <div className="bs-row bs-tight">
+        {!!pair.length&&<><button className="bs-outline" onClick={()=>pair.length===2?display(pair):compare([])}>
+          {pair.length===2?'并排查看 ':'待对比 '}{pair.map(label).join(' / ')}</button><button onClick={()=>compare([])}>清除对比</button></>}
+        <button onClick={()=>blind(!pure)}>{pure?'看创意':'只看图'}</button>
+        {special&&list.length>0&&<DownloadText name={s.title+'-选片'} label="导出选择" text={fmt(list.map(x=>x.piece.id))}/>}
+      </div>
+    </div>
+    {!special&&<div className="bs-line bs-tools">
+      <small>{modes[round.mode]}　{states[round.status]}　{done.length} / 10
+        {!!round.parentIds.length&&'　母图 '+round.parentIds.map(label).join('、')}</small>
+      <div className="bs-row">{canRetry&&!running&&<button className="bs-outline" disabled={busy} onClick={()=>retry(round)}>重试未完成项</button>}
+        <details><summary>本轮依据</summary><div className="bs-note">{note(round)}</div></details></div>
+    </div>}
+    {!special&&round.error&&<p className="bs-warning">{round.error}</p>}
+    <div className="bs-wall">
+      {list.map(({piece:p,round:r,n})=><figure key={p.id} data-piece={p.id}>
+        {p.status==='done'&&p.url?<button className="bs-image" aria-pressed={selected.includes(p.id)} aria-label={'查看 '+n}
+          onClick={()=>display([p.id])}><img src={p.url} alt={'作品 '+n}/></button>:
+          <div className="bs-placeholder"><p>{states[p.status]}</p><small>{p.error}</small>
+            {!running&&['failed','stopped'].includes(p.status)&&<button className="bs-outline" disabled={busy} onClick={()=>retry(r,p)}>重试</button>}</div>}
+        <figcaption className="bs-line"><span className="bs-code">{n}</span>{p.url&&controls(p.id)}</figcaption>
+        {!pure&&<><strong>{p.title}</strong><p className="bs-muted">{p.idea}</p></>}
+      </figure>)}
+      {!special&&round.status==='running'&&Array.from({length:Math.max(10-list.length,0)},(_,i)=>
+        <div className="bs-placeholder" key={i}>正在构思…</div>)}
+    </div>
+    {special&&!list.length&&<div className="bs-empty">{roundId==='favorites'?'点图下的心形，留存跨轮候选。':'勾选作品，准备下一轮。'}<br/>
+      <button className="bs-outline" onClick={()=>view('latest')}>回到本轮</button></div>}
+    {!!show.length&&<BrainstormDialog kind="bs-dark" title={show.map(label).join(' / ')} close={()=>display([])}
+      onKeyDown={e=>{
+        if(zoom)return;
+        if(e.key==='ArrowRight')move(1);
+        if(e.key==='ArrowLeft')move(-1);
+        if(e.key.toLowerCase()==='f'&&!e.repeat&&!busy&&show.length===1&&!e.metaKey&&!e.ctrlKey)favorite([active]);
+      }} escape={()=>zoom?enlarge(''):display([])}>
+      <div className="bs-show" tabIndex={-1}>
+        {error&&<p role="alert">{error}</p>}
+        <div className="bs-row bs-show-tools">
+          {show.length===1&&<><button onClick={()=>move(-1)}>← 上一张</button><button onClick={()=>move(1)}>下一张 →</button></>}
+          <button onClick={()=>explain(!info)}>{info?'收起创意':'看创意'}</button>
+          {show.length===2&&<button onClick={()=>display([show[1]])}>返回单图</button>}
+          {show.length===1&&get(active)?.piece.parentIds.filter(id=>get(id)?.piece.url).map(id=>
+            <button className="bs-outline" key={id} onClick={()=>display([id,active])}>对照母图 {label(id)}</button>)}
+        </div>
+        <div className="bs-panes">{show.map(id=>{
+          const hit=get(id);if(!hit)return null;
+          const {piece:p,round:r,n}=hit;
+          return <article className="bs-pane" key={id}>
+            <button className="bs-image" aria-label="放大原图" onClick={()=>enlarge(p.url||'')}><img src={p.url} alt={n}/></button>
+            <div className="bs-line"><div className="bs-row"><span>{n}</span>{controls(id)}</div>
+              <div className="bs-row"><a href={p.url} download>下载原图</a><button className="bs-outline" disabled={busy} onClick={()=>adopt(p,r)}>转入新提案</button></div></div>
+            {info&&<div className="bs-explain"><strong>{p.title}</strong><p>{p.idea}</p>
+              <small>{r.refs.filter(v=>p.refIds.includes(v.id)).map(v=>v.title+'　'+v.take).join(' / ')}</small></div>}
+          </article>
+        })}</div>
+      </div>
+      {zoom&&<div className="bs-zoom" onClick={()=>enlarge('')}><img src={zoom} alt="原图"/><button>收起原图 ×</button></div>}
+    </BrainstormDialog>}
+  </section>;
+}
