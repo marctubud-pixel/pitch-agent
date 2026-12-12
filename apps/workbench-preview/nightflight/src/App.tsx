@@ -131,9 +131,9 @@ export function App() {
   useEffect(() => {
     if (!workspace || !p) return;
     const finalDecision = p.stage==='final' && ['ready','blocked'].some(outcome=>p.finalReview?.outcome===outcome);
-    if (p.status === 'waiting' && p.stage !== 'research' && !finalDecision && lastStatus.current !== 'waiting') setChat(true);
+    if (p.status === 'waiting' && p.stage !== 'research' && !p.awaitingLayoutReview && !finalDecision && lastStatus.current !== 'waiting') setChat(true);
     if (p.status === 'done' && lastStatus.current && lastStatus.current !== 'done') {
-      if (skipCelebration.current) {
+      if (skipCelebration.current || p.delivery?.cleared===false) {
         skipCelebration.current = false;
       } else {
         setParty(true);
@@ -239,7 +239,7 @@ export function App() {
         attachments,
         ...options,
         expectedRevision:
-          kind === 'message' || kind === 'confirm_brief' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind === 'research_digest' || kind === 'accept_final' || kind === 'deck_style' ? p.revision : undefined,
+          kind === 'retry' || kind === 'message' || kind === 'confirm_brief' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind === 'research_digest' || kind === 'accept_final' || kind === 'deck_style' || kind === 'review_direction' ? p.revision : undefined,
         opId: crypto.randomUUID(),
       });
       generation.current++;
@@ -409,6 +409,16 @@ export function App() {
             {library && (
               <Library
                 initialId={p.id}
+                restored={(project) => {
+                  if (project.id !== p.id) return;
+                  generation.current++;
+                  lastStatus.current = project.status;
+                  put(project);
+                  setParty(false);
+                  setNotice(false);
+                  setChat(false);
+                  error('');
+                }}
                 projects={projects}
                 close={() => setLibrary(false)}
                 open={(project) => {

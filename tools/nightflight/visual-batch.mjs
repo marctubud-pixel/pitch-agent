@@ -803,6 +803,10 @@ export async function fastReviewVisualBatch({call, direction, images, context, p
     hardIssues: { type: 'array', items: text },
     summary: text,
   });
+  if (![2,3].includes(images.length) || !images.every(hasHash) ||
+      new Set(images.map(image=>image.sha256)).size!==images.length) {
+    throw Error('快速选图需要同方向两至三张不同的候选原图及指纹。');
+  }
   const reads = await independentCalls(images, async (image, index) => {
     const result = await call([
       '客观核读这张主视觉候选图（零主观夸赞），逐项检查 4 条比稿硬伤清单：',
@@ -811,12 +815,19 @@ export async function fastReviewVisualBatch({call, direction, images, context, p
       '3) physicalGlitch：是否存在包装袋封口/拉链异常撕裂缺口、盒盖透视错位、瓶口带盖倾倒、手部畸形、液流悬浮或透视断裂等物理穿帮；',
       '4) quadrantAligned：画面风格与艺术媒介是否清晰符合指定方向/美学象限（' + (quadrant?.quadrant || '本方向既定风格') + '），而非退回普通平价大头贴棚拍；',
       posterSlogan ? '同时逐字核对主标题是否完整清晰呈现「' + posterSlogan + '」（headlineAccurate）。' : '',
-      '将实际可见的硬伤逐条写入 hardIssues（无硬伤留空数组），visibleText 抄录画面主要文字，summary 一句话概述画面。',
+      '将实际可见的硬伤逐条写入 hardIssues（无硬伤留空数组）。visibleText 逐字抄录画面主标题及主要文字，保留标点，不要按定稿补字。summary 一句话概述画面。',
     ].filter(Boolean).join('\n'), [image], readSchema, {
       delegate: true, rules: [], assignment: '单图快速客观读图与四项硬伤检查',
       context: JSON.stringify({ direction, candidate: index + 1, posterSlogan: posterSlogan || '', quadrant }),
     });
-    return { candidate: index + 1, sha256: image.sha256, threadId: result.threadId, ...(result.parsedOutput || {}) };
+    const read=result?.parsedOutput;
+    if (typeof read?.visibleText!=='string' || !nonempty(read.summary) ||
+        !Array.isArray(read.hardIssues) || !read.hardIssues.every(nonempty) ||
+        !['headlineAccurate','bareProduct','garbledOrFakeSeal','physicalGlitch','quadrantAligned']
+          .every(key=>typeof read[key]==='boolean')) {
+      throw invalidOutput('「'+direction+'」第 '+(index+1)+' 稿的读图回执不完整。请逐项核对文字、商品、结构和指定风格，并列出实际硬伤。');
+    }
+    return {...read, candidate:index+1, sha256:image.sha256, ...auditIdentity(result)};
   });
 
   const pickSchema = mkObj({
@@ -828,49 +839,53 @@ export async function fastReviewVisualBatch({call, direction, images, context, p
   const pickResult = await call([
     '横向并排比较本方向「' + direction + '」的 ' + images.length + ' 张主视觉候选图及各自客观读图报告。',
     '优先选出零硬伤（无裸瓶/无标、无乱码/伪印章、无包装破口/拉链撕裂等物理穿帮、符合象限「' + (quadrant?.quadrant || '') + '」）且商业溢价审美、主标题可读性最高的一张作为 winner。包装袋口破损或结构穿帮的稿件必须排在完整稿件之后。',
-    '若候选图均有轻度瑕疵，选硬伤更少、最接近可进比稿 PPT 的一张作为 winner，并在 edit 写明后续微调建议。',
+    'ranking 按优先次序列出每张稿号各一次，winner 为首位。若均有硬伤，只提出优先修改顺序并在 edit 说明改法，本批不会自动采用。',
   ].join('\n'), images, pickSchema, {
     delegate: true, rules: [], assignment: '同方向主视觉快速并排选优',
     context: JSON.stringify({ direction, posterSlogan: posterSlogan || '', quadrant, reads, brief: typeof context === 'string' ? context.slice(0, 1200) : '' }),
   });
 
-  const pick = pickResult.parsedOutput || {};
-  const winnerIdx = Number.isInteger(pick.winner) && pick.winner >= 1 && pick.winner <= images.length ? pick.winner : 1;
-  const candidates = reads.map((r) => {
-    const issues = [...(Array.isArray(r.hardIssues) ? r.hardIssues.filter(Boolean) : [])];
-    if (r.bareProduct && !issues.some(s => /裸瓶|无标|品牌/.test(s))) issues.push('主体商品缺少清晰品牌标识（裸瓶/空白标）');
-    if (r.garbledOrFakeSeal && !issues.some(s => /乱码|错字|印章/.test(s))) issues.push('画面存在文字乱码或伪印章');
-    if (r.physicalGlitch && !issues.some(s => /穿帮|畸形|物理/.test(s))) issues.push('画面存在物理结构穿帮');
-    if (posterSlogan && r.headlineAccurate === false && !issues.some(s => /主标/.test(s))) issues.push('主标题未完整清晰呈现');
-    const isWinner = r.candidate === winnerIdx;
+  const selection=auditIdentity(pickResult);
+  const pick=pickResult.parsedOutput;
+  if (!Array.isArray(pick?.ranking) || pick.ranking.length!==images.length ||
+      !reads.every(read=>pick.ranking.includes(read.candidate)) || pick.winner!==pick.ranking[0] ||
+      !nonempty(pick.reason) || !nonempty(pick.edit)) {
+    throw invalidOutput('「'+direction+'」的并排选优须按序列全每张稿号各一次，首位与首选稿一致，并说明取舍和修改建议。');
+  }
+  const candidates=reads.map(r=>{
+    const issues=r.hardIssues.map(issue=>issue.trim());
+    if (r.bareProduct && !issues.some(s=>/裸瓶|无标|品牌/.test(s))) issues.push('主体商品缺少清晰品牌标识（裸瓶/空白标）');
+    if (r.garbledOrFakeSeal && !issues.some(s=>/乱码|错字|印章/.test(s))) issues.push('画面存在文字乱码或伪印章');
+    if (r.physicalGlitch && !issues.some(s=>/穿帮|畸形|物理/.test(s))) issues.push('画面存在物理结构穿帮');
+    if (quadrant?.quadrant && !r.quadrantAligned) issues.push('成图未符合指定风格「'+quadrant.quadrant+'」');
+    if (posterSlogan && (!r.headlineAccurate ||
+        !sloganParts(r.visibleText).text.includes(sloganParts(posterSlogan).text))) {
+      issues.push('主标题未完整清晰呈现定稿「'+posterSlogan+'」');
+    }
     return {
-      candidate: r.candidate,
-      priority: isWinner ? 1 : 2,
-      fastAuto: true,
-      blocked: issues.length > 0 && !isWinner,
-      selectionPolicy: POSTER_EVIDENCE_POLICY,
-      hardIssues: issues,
-      reason: isWinner ? (pick.reason || r.summary || '综合审美与清晰度最优') : (r.summary || '备选方案'),
-      edit: isWinner ? (pick.edit || (issues.length ? issues.join('；') : '无')) : '无',
-      research: '无',
-      blind: { sha256: r.sha256, words: r.visibleText || '', slogan: r.visibleText || '', summary: r.summary || '' },
-      scores: [],
-      mean: issues.length === 0 ? 4.5 : Math.max(2.5, 4.0 - issues.length * 0.5),
+      candidate:r.candidate, fastAuto:true, blocked:issues.length>0,
+      selectionPolicy:POSTER_EVIDENCE_POLICY, hardIssues:issues,
+      reason:issues.length ? issues.join('；') : r.summary,
+      edit:issues.length ? issues.join('；') : '无', research:'无',
+      blind:{sha256:r.sha256, words:r.visibleText, slogan:r.visibleText, summary:r.summary},
+      scores:[], mean:issues.length===0 ? 4.5 : Math.max(2.5,4.0-issues.length*0.5),
     };
   });
+  const ranked=pick.ranking.map(id=>candidates[id-1]).sort((a,b)=>Number(a.blocked)-Number(b.blocked));
+  ranked.forEach((candidate,index)=>{candidate.priority=index+1;});
+  const best=ranked.find(candidate=>!candidate.blocked);
+  if (best?.candidate===pick.winner) {
+    best.reason=pick.reason;
+    best.edit=pick.edit;
+  } else if (best) {
+    best.reason='第 '+pick.winner+' 稿有硬伤，按并排次序改选第 '+best.candidate+' 稿。'+best.reason;
+  }
   return {
-    direction,
-    packaging,
-    references: [],
-    mode: 'fast-auto',
-    quadrant,
-    ...(posterSlogan ? { posterSlogan } : {}),
-    selectionThread: pickResult.threadId,
-    blind: reads,
-    images: images.map(img => img.sha256),
-    candidates,
-    winner: winnerIdx,
-    ruling: { threadId: pickResult.threadId, reason: pick.reason || '' },
+    direction, packaging, references:[], mode:'fast-auto', quadrant,
+    ...(posterSlogan ? {posterSlogan} : {}),
+    selectionThread:selection.threadId, blind:reads, images:images.map(img=>img.sha256),
+    candidates, winner:best?.candidate,
+    ruling:{...selection, ...pick},
   };
 }
 

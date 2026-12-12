@@ -7,11 +7,7 @@ import {validateResearchDigest, validateStrategyAdvice} from './research-digest.
 import {isManuscriptSupport, manuscriptArtifact} from './manuscript.mjs';
 import {finalProtocol} from './final-review.mjs';
 import {DECK_STYLES, DECK_STYLE_LABELS} from './html-deck.mjs';
-import {pythonBinary} from './runtime-dependencies.mjs';
 import {POSTER_EVIDENCE_POLICY} from './visual-batch.mjs';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -58,8 +54,20 @@ function filename(value) {
 function note(p, text) {
   p.events.push({ stage: p.stage, at: now(), text });
 }
+// Identity, the audit log, optimistic revision and command receipts stay on the
+// live project. A restored branch may only borrow research/images from its past.
+const projectKeys = new Set(['id','inputHash','revision','updatedAt','commands','events','versions',
+  'claim','owner','pendingDeckStyle','brief','title','mode']);
+const workflow = p => Object.fromEntries(Object.entries(p).filter(([key])=>!projectKeys.has(key)));
+const historyOf = p => p.versionPath ? p.versionPath.map(i=>p.versions[i]) : p.versions;
+const versionFiles = state => [...state.artifacts,...state.attachments,...(state.visualAdoption?.materials ?? [])];
+function versionDigest(p, data, manifest) {
+  // The SQLite text store rehydrates text fields in a different property order.
+  return hash(JSON.stringify([p.id,p.inputHash,data,manifest],(_,v)=>
+    v && typeof v==='object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v));
+}
 function archiveVersion(p) {
-  p.versions.push({
+  const version = {
     at: now(),
     stage: p.stage,
     artifacts: [...p.artifacts],
@@ -69,9 +77,13 @@ function archiveVersion(p) {
     copyReview: p.copyReview ?? null,
     ...(p.copyHandoff ? {copyHandoff:p.copyHandoff} : {}),
     ...(p.finalReview ? {finalReview:p.finalReview} : {}),
+    ...(p.deckStyle ? {deckStyle:p.deckStyle} : {}),
     choice: p.choice,
     visualAdoption: p.visualAdoption ?? null,
-  });
+  };
+  if (p.versionPath) p.versionPath = [...p.versionPath,p.versions.length];
+  p.versions.push(version);
+  return version;
 }
 
 // This gate is used only when accepting a new run. Historical tickets keep their original shape.
@@ -177,18 +189,32 @@ function canRequestStrategy(p) {
 }
 
 function publicView(p) {
-  const { owner, claim, attemptKey, inputHash, commands, pendingDeckStyle, ...visible } = p;
-  const unstore = ({ storageKey, ...record }) => record;
+  const { owner, claim, attemptKey, inputHash, commands, pendingDeckStyle, versionPath, ...visible } = p;
+  const unstore = ({ storageKey, storedHash, ...record }) => record;
+  const adoption = value => value?.materials ? {...value,materials:value.materials.map(unstore)} : value;
   return {
     ...visible,
     canRequestStrategy: Boolean(canRequestStrategy(p)),
     canRenderManuscript: p.stage==='layout' && p.status==='waiting' && p.layoutDraftOnly && !p.layoutMaterialsOnly &&
       Boolean(manuscriptArtifact(p.artifacts)),
-    canSwitchDeckStyle: !p.claim && ['layout','final'].includes(p.stage) &&
-      Boolean(manuscriptArtifact(p.artifacts) || p.artifacts.some(a=>a.stage==='layout' && /^终审逐页稿-[a-f0-9-]{36}\.plan\.json$/u.test(a.name))),
+    canSwitchDeckStyle: !p.claim && ['waiting','done'].includes(p.status) && !p.layoutMaterialsOnly &&
+      ['layout','final'].includes(p.stage) && Boolean(manuscriptArtifact(p.artifacts)),
     artifacts: p.artifacts.map(unstore),
     attachments: p.attachments.map(unstore),
-    versions: p.versions.map((v) => ({ ...v, artifacts: v.artifacts.map(unstore) })),
+    visualAdoption: adoption(p.visualAdoption),
+    versions: p.versions.map(({snapshot,...v},i) => {
+      const deck=v.artifacts.some(a=>a.kind==='pptx');
+      const ready=snapshot?.format===1 && snapshot.id && snapshot.digest && snapshot.extra;
+      const label=!ready ? '旧稿' : snapshot.extra.status==='failed' ? '中断前进度' :
+        snapshot.cleared ? (v.finalReview?.acceptedAt ? '已验收' : '已生成') :
+        v.finalReview?.outcome==='blocked' ? '必改项待处理' :
+        snapshot.extra.awaitingLayoutReview ? '排版稿' :
+        v.finalReview?.outcome==='ready' && v.finalReview.auditComplete && snapshot.extra.status==='waiting' ? '待你验收' :
+        deck ? '待复核' : labels[stages.indexOf(v.stage)];
+      return {...v,artifacts:v.artifacts.map(unstore),visualAdoption:adoption(v.visualAdoption),
+        ...((deck || ready) && {restoreLabel:'第 '+(i+1)+' 版 · '+label}),
+        ...(ready ? {restoreId:snapshot.id} : deck && {restoreUnavailable:'缺少完整的版本记录，仅可下载留存文件。'})};
+    }),
   };
 }
 async function body(req) {
@@ -218,12 +244,10 @@ const mime = {
   '.json': 'application/json; charset=utf-8',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
-const execFileAsync = promisify(execFile);
-const finalEditionHelper = fileURLToPath(new URL('./final-edition.py', import.meta.url));
 
 export function createNightflight({ root, runStage, runLayout, runManuscript, brainstormEngine, brainstormCatalog }) {
   root = resolve(root);
-  const view = p => ({...publicView(p), canWriteManuscript:typeof runManuscript === 'function'});
+  const view = p => ({...publicView(p), delivery:deliveryFor(p), canWriteManuscript:typeof runManuscript === 'function'});
   mkdirSync(root, { recursive: true, mode: 0o700 });
   // SQLite releases this exclusive writer reservation when the process dies.
   const lease = new DatabaseSync(join(root,'nightflight-owner.sqlite'));
@@ -305,8 +329,31 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
   function disk(p, key) {
     return join(root, p.id, 'files', key);
   }
+  // Derive clearance from the active files. Restoring history never grants
+  // clearance to a different deck, even if the old workflow ended at "done".
+  function deliveryFor(p) {
+    const decks=p.artifacts.filter(a=>a.stage==='layout' && a.kind==='pptx');
+    if (!decks.length && p.stage!=='final') return undefined;
+    const r=p.finalReview;
+    const hold=(state,reason)=>({state,reason,cleared:false});
+    if (p.stage!=='final' || p.status==='running' || p.status==='failed')
+      return hold('draft',p.error || '尚未完成终审，当前仅供预览。');
+    const stale=()=>hold('stale','当前文件与终审记录不一致，请恢复已确认版本或重新终审。');
+    if (r?.sha256 && (decks.length!==1 || decks[0].name!==r.pptx || fileDigest(p,decks[0])!==r.sha256)) return stale();
+    if (r?.outcome==='blocked' || r?.blockingPages?.length) return hold('blocked',r.reason);
+    if (r?.protocol!==finalProtocol || !r.sha256 || !r.auditComplete || r.outcome!=='ready' || !r.pages?.length)
+      return hold('unverified','本版没有完整的逐页终审凭据，原文件保留。请在修改意见中选择终审，重新核验。');
+    const renders=p.artifacts.filter(a=>a.stage==='layout' && Number.isInteger(a.renderPage));
+    if (renders.length!==r.pages.length || renders.some(a=>!r.pages.includes(a.renderPage) || !a.storedHash || fileDigest(p,a)!==a.storedHash) ||
+      ![r.report,r.contact].every(name=>{
+        const a=p.artifacts.find(f=>f.stage==='final' && f.name===name);
+        return a?.storedHash && fileDigest(p,a)===a.storedHash;
+      })) return stale();
+    if (p.status!=='done' || (p.mode!=='auto' && !r.acceptedAt)) return hold('review','终审通过，等待你验收本版。');
+    return {state:r.acceptedAt?'accepted':'ready',reason:r.acceptedAt?'本版已验收，文件与终审记录一致。':r.reason,cleared:true};
+  }
   function historicalImage(project,ref) {
-    for (const group of [project,...project.versions.toReversed()]) {
+    for (const group of [project,...historyOf(project).toReversed()]) {
       for (const file of group.artifacts) {
         if (file.stage!=='research' || file.kind!=='image' || file.name!==ref.name) continue;
         const bytes=readFileSync(disk(project,file.storageKey));
@@ -317,18 +364,87 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
   function storeFile(p, name, source, kind) {
     const storageKey = randomUUID() + extname(name);
     const path = disk(p, storageKey);
-    if (Buffer.isBuffer(source)) writeFileSync(path, source, { flag: 'wx', mode: 0o600 });
-    else {
+    let bytes = source;
+    if (!Buffer.isBuffer(source)) {
       const fd = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const stat = fstatSync(fd);
         check(stat.isFile() && stat.size > 0 && stat.size <= 128 * 1024 * 1024, '产物为空或过大');
-        writeFileSync(path, readFileSync(fd), { flag: 'wx', mode: 0o600 });
+        bytes = readFileSync(fd);
       } finally {
         closeSync(fd);
       }
     }
-    return { name, kind, storageKey, url: '/api/projects/' + p.id + '/files/' + storageKey };
+    writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 });
+    return { name, kind, storageKey, storedHash:hash(bytes), url: '/api/projects/' + p.id + '/files/' + storageKey };
+  }
+  function fileDigest(p,file) {
+    try {
+      const fd=openSync(disk(p,filename(file.storageKey)),constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const stat=fstatSync(fd);
+        if (stat.isFile() && stat.size>0 && stat.size<=128*1024*1024) return hash(readFileSync(fd));
+      } finally { closeSync(fd); }
+    } catch { /* A missing or unreadable original must not promote a partial version. */ }
+    return null;
+  }
+  function protectVersion(p, overrides={}) {
+    const state = workflow(p);
+    const version = archiveVersion(p);
+    for (const key of Object.keys(version)) delete state[key];
+    const extra = structuredClone({...state,...overrides});
+    if (!['waiting','failed','done'].includes(extra.status)) return;
+    if (extra.status!=='failed') delete extra.attemptKey;
+    // Legacy fingerprints protect this restore only. They must never replace
+    // missing proof that an earlier review inspected these specific files.
+    const legacyHashes=Object.create(null);
+    for (const file of versionFiles({...version,...extra})) {
+      if (!file.storedHash) {
+        const digest=fileDigest(p,file);
+        if (!digest) return;
+        legacyHashes[file.storageKey]=digest;
+      }
+    }
+    const cleared=extra.status==='done' && deliveryFor({...p,...overrides})?.cleared===true;
+    const manifest={format:1,id:randomUUID(),extra,legacyHashes,cleared};
+    version.snapshot={...manifest,digest:versionDigest(p,version,manifest)};
+  }
+  function restoreVersion(p,id) {
+    check(!p.claim && !jobs.has(p.id) && p.status!=='running','项目运行中，请等待本轮完成后再恢复',409);
+    const index=p.versions.findIndex(v=>v.snapshot?.id===id);
+    check(index>=0,'找不到可恢复的完整版本，请刷新后再试',409);
+    const {snapshot,...data}=p.versions[index];
+    const {digest,...manifest}=snapshot;
+    check(snapshot.format===1 && digest===versionDigest(p,data,manifest),
+      '版本记录已变化，不能恢复。当前稿未改动。',409);
+    const {at,...base}=data;
+    const restored=structuredClone({...base,...snapshot.extra});
+    const intact='原件或版本记录不完整，无法恢复。当前稿未改动。';
+    check(stages.includes(restored.stage) && ['waiting','failed','done'].includes(restored.status) &&
+      !Object.keys(restored).some(key=>projectKeys.has(key)),intact,409);
+    for (const file of versionFiles(restored)) {
+      const expected=file.storedHash || snapshot.legacyHashes[file.storageKey];
+      check(expected && fileDigest(p,file)===expected &&
+        (!file.strategyHash || file.strategyHash===expected) &&
+        (!file.visual?.sha256 || file.visual.sha256===expected),intact,409);
+    }
+    const review=restored.finalReview;
+    if (review?.sha256) check(restored.artifacts.some(a=>a.kind==='pptx' && a.name===review.pptx &&
+      (a.storedHash || snapshot.legacyHashes[a.storageKey])===review.sha256),intact,409);
+    check((restored.visualAdoption?.artifacts ?? []).every(key=>restored.artifacts.some(a=>a.storageKey===key && a.kind==='image')),intact,409);
+    // Append the outgoing state and replace the active pointer in the same
+    // optimistic SQLite write. Never restart a job or carry later feedback back.
+    restored.versionPath ??= Array.from({length:index},(_,i)=>i);
+    const canUndo=versionFiles(p).every(file=>{
+      const actual=fileDigest(p,file);
+      return actual && (!file.storedHash || file.storedHash===actual) &&
+        (file.name!==p.finalReview?.pptx || !p.finalReview.sha256 || actual===p.finalReview.sha256);
+    });
+    protectVersion(p);
+    if (!canUndo) delete p.versions.at(-1).snapshot;
+    for (const key of Object.keys(workflow(p))) delete p[key];
+    Object.assign(p,restored);
+    note(p,'已恢复第 '+(index+1)+' 版。'+(canUndo?'恢复前的进度已保存在历史版本。':'恢复前有原件缺失或变化，仅留存剩余文件。'));
   }
   function schedule(id) {
     if (closing || jobs.has(id)) return;
@@ -363,9 +479,10 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
           dir = mkdtempSync(join(root, id, 'attempt-'));
           const input = publicView(p);
           input.feedback=p.feedback.filter(f=>f.stage===p.stage && f.version===(p.stageVersions?.[p.stage] || 0));
-          if (p.stage==='layout') input.previousLayoutChanges=p.layoutChanges || [];
+          if (p.stage==='layout' || p.pendingDeckStyle) input.previousLayoutChanges=p.layoutChanges || [];
+          if (p.pendingDeckStyle) input.feedback=[];
           if (p.stage === 'research' && !p.researchDigestOnly) {
-            const previous = p.versions.findLast(
+            const previous = historyOf(p).findLast(
               (v) => v.research || v.artifacts.some((a) => a.stage === 'research'),
             );
             if (previous)
@@ -412,7 +529,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
                   sourceUrl:ref.sourceUrl,pageUrl:ref.pageUrl,query:'同版研究原图'});
               }
             }
-            const last = p.versions.at(-1);
+            const last = historyOf(p).at(-1);
             const previous = last?.artifacts.some(a=>a.visual?.candidate) ? last : undefined;
             input.previousReferences = (previous?.artifacts ?? []).filter(a => a.visual?.role === 'reference').map(a => {
               const path = join(dir, 'previous-'+filename(a.name));
@@ -443,6 +560,8 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
                 a.visual?.role === 'reference' && input.layoutCompetitorReferences.includes(a.name))] : p[type];
             const records = p.researchDigestOnly ? [] : source.filter(a=>{
               const role=a.visual?.role;
+              if (type==='artifacts' && p.pendingDeckStyle && (a.stage==='final' ||
+                (a.stage==='layout' && !isManuscriptSupport(a.name)))) return false;
               if (type==='artifacts' && ['reference','poster-original','slogan-original'].includes(role)) return false;
               return !isLayoutStage || role==='extension' || role==='mockup' || !(a.visual?.candidate || role==='comparison') || p.visualAdoption?.artifacts.includes(a.storageKey);
             });
@@ -475,44 +594,20 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
             const { style: nextStyle, returnStatus } = p.pendingDeckStyle;
             check(typeof runLayout === 'function', '当前工作台缺少排版执行器', 409);
             onEvent('切换提案版式风格为「' + (DECK_STYLE_LABELS[nextStyle] || nextStyle) + '」');
-            const refinedPlanFile = input.artifacts.findLast(
-              (a) => a.stage === 'layout' && /^终审逐页稿-[a-f0-9-]{36}\.plan\.json$/u.test(a.name),
-            );
-            const reviewDraft = refinedPlanFile ? JSON.parse(readFileSync(refinedPlanFile.path, 'utf8')) : undefined;
-            const styled = await runLayout({
-              project: input,
-              dir,
-              onEvent,
-              signal: abort.signal,
-              reviewDraft,
-              style: nextStyle,
-            });
+            const styled = await runLayout({project:input,dir,onEvent,signal:abort.signal,style:nextStyle});
             const newPptx = styled.artifacts.find((a) => a.kind === 'pptx');
             const newBatch = newPptx?.name.match(/^提案-([a-f0-9-]{36})\.pptx$/u)?.[1];
             const pageFiles = styled.artifacts
               .filter((a) => Number.isInteger(a.renderPage))
               .sort((a, b) => a.renderPage - b.renderPage);
-            let newContact = null;
-            if (p.finalReview?.contact && newBatch && pageFiles.length) {
-              const contactName = '终审全览-' + newBatch + '.jpg';
-              const contactPath = join(dir, contactName);
-              await execFileAsync(
-                await pythonBinary(),
-                ['-I', '-B', finalEditionHelper, 'contact', contactPath, ...pageFiles.map((f) => join(dir, f.name))],
-                { signal: abort.signal, timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
-              );
-              newContact = { name: contactName, kind: 'image', stage: 'final' };
-            }
-            const live = get(id);
-            check(live?.claim === claim, '该次运行已结束', 409);
-            const isReplacedLayoutOutput = (a) =>
-              a.stage === 'layout' &&
-              !isManuscriptSupport(a.name) &&
-              !/^终审逐页稿-[a-f0-9-]{36}\.plan\.json$/u.test(a.name);
-            const oldContactName = live.finalReview?.contact;
-            live.artifacts = live.artifacts.filter(
-              (a) => !isReplacedLayoutOutput(a) && !(newContact && a.stage === 'final' && a.name === oldContactName),
-            );
+            const live=get(id);
+            check(live?.claim===claim,'该次运行已结束',409);
+            check(newPptx && newBatch && styled.pages>0 && pageFiles.length===styled.pages &&
+              pageFiles.every((a,i)=>a.renderPage===i+1),
+              '整本导出页面不完整，已保留原稿',422);
+            if (live.artifacts.some(a=>a.kind==='pptx' || a.stage==='final')) protectVersion(live,{status:returnStatus});
+            live.artifacts=live.artifacts.filter(a=>a.stage!=='final' &&
+              (a.stage!=='layout' || isManuscriptSupport(a.name)));
             const storedOutputs = styled.artifacts.map((a) => {
               const name = filename(a.name);
               const stored = storeFile(live, name, join(dir, name), a.kind);
@@ -523,24 +618,18 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
                 ...(Number.isInteger(a.renderPage) ? { renderPage: a.renderPage } : {}),
               };
             });
-            if (newContact) {
-              const storedContact = storeFile(live, newContact.name, join(dir, newContact.name), 'image');
-              unpublished.add(disk(live, storedContact.storageKey));
-              storedOutputs.push({ ...storedContact, stage: 'final' });
-            }
             live.artifacts.push(...storedOutputs);
-            live.deckStyle = nextStyle;
-            if (live.finalReview && newPptx) {
-              live.finalReview = {
-                ...live.finalReview,
-                pptx: newPptx.name,
-                sha256: hash(readFileSync(join(dir, newPptx.name))),
-                pages: pageFiles.map((f) => f.renderPage),
-                ...(newContact ? { contact: newContact.name } : {}),
-              };
-            }
+            live.deckStyle=nextStyle;
+            live.layoutFromManuscript=true;
+            live.layoutChanges=styled.layoutChanges || [];
+            live.stage='layout';
+            live.status='waiting';
+            live.awaitingLayoutReview=true;
+            delete live.layoutDraftOnly;
+            delete live.layoutMaterialsOnly;
+            delete live.finalReview;
+            delete live.finalReturn;
             delete live.pendingDeckStyle;
-            live.status = returnStatus || 'waiting';
             live.error = null;
             live.claim = null;
             live.owner = null;
@@ -654,7 +743,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
               check((perDirection === 3 || perDirection === 2) && expected.every(direction=>{
                 const batch = images.filter(a=>a.visual?.direction===direction).map(a=>a.visual);
                 return Array.from({length: perDirection}, (_, k) => k + 1).every(i=>batch.some(a=>a.candidate===i)) &&
-                  batch.every(a=>a.role==='main' && Array.isArray(a.hardIssues) && typeof a.reason==='string' && a.reason.trim()) &&
+                  batch.every(a=>a.role==='main' && Array.isArray(a.hardIssues) && (!a.recommended || (!a.blocked && !a.hardIssues.length)) && typeof a.reason==='string' && a.reason.trim()) &&
                   batch.filter(a=>a.recommended).length<=1;
               }), '自动模式视觉阶段需要每方向两至三张同版主视觉及快速选优记录', 422);
             } else check(images.length===expected.length*3 && expected.every(direction=>{
@@ -684,6 +773,11 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
           const final=p.stage==='final' ? result.finalReview : null;
           const refined=final?.protocol===finalProtocol && ['ready','blocked'].includes(final.outcome);
           if (refined) {
+            check(final.auditComplete===true && Array.isArray(final.pages) &&
+              (final.outcome==='blocked'
+                ? Array.isArray(final.blockingPages) && final.blockingPages.length &&
+                  final.blockingPages.every(n=>final.pages.includes(n)) && stages.includes(final.returnStage) && final.returnStage!=='final'
+                : !final.blockingPages?.length),'逐页审读凭据或必改项记录不完整，请重新终审',422);
             const original=live.artifacts.findLast(a=>a.stage==='layout' && a.kind==='pptx');
             const files=result.artifacts.filter(a=>a.finalLayout);
             const newPptx=files.filter(a=>a.kind==='pptx');
@@ -696,7 +790,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
               result.artifacts.some(a=>a.name===final.contact && a.kind==='image' && !a.finalLayout) &&
               result.artifacts.some(a=>a.name===final.report && a.kind==='text' && !a.finalLayout) &&
               [1,2,3].includes(final.rounds),'精修版与原版、全览或终审回执无法核对',422);
-            archiveVersion(live);
+            protectVersion(live,{stage:'layout',status:'waiting',awaitingLayoutReview:true});
             live.artifacts=live.artifacts.filter(a=>a.stage!=='layout' || isManuscriptSupport(a.name));
             live.layoutChanges=[];
           }
@@ -803,7 +897,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
               live.finalReturn=review;
               live.status='waiting';
               note(live,'终审退回'+labels[stages.indexOf(review.returnStage)]+'：'+review.reason);
-            } else if (refined && live.mode!=='auto') {
+            } else if (refined && (live.mode!=='auto' || review.outcome==='blocked')) {
               live.status='waiting';
               note(live,review.reason);
             } else {
@@ -951,8 +1045,12 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
     delete p.attemptKey;
   }
   function revise(p,target,text,source='user') {
-    archiveVersion(p);
+    protectVersion(p);
     const start=stages.indexOf(target);
+    if (start<=stages.indexOf('layout')) {
+      delete p.awaitingLayoutReview;
+      if(start<stages.indexOf('layout')) delete p.deckStyle;
+    }
     for (const stage of stages.slice(start)) bumpVersion(p,stage);
     const keepDraft=target==='layout' && p.layoutFromManuscript && !p.layoutDraftOnly;
     p.artifacts=p.artifacts.filter(a=>stages.indexOf(a.stage)<start || keepDraft && a.stage==='layout' && isManuscriptSupport(a.name));
@@ -980,11 +1078,14 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
         return p;
       }
     }
-    if ((kind==='message' && input.expectedRevision!==undefined) || kind==='confirm_brief' || kind === 'research_digest' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind==='accept_final' || (kind==='deck_style' && input.expectedRevision!==undefined))
+    if (kind==='restore_version' || (['message','retry'].includes(kind) && input.expectedRevision!==undefined) || kind==='confirm_brief' || kind === 'research_digest' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind==='accept_final' || (kind==='deck_style' && input.expectedRevision!==undefined))
       check(input.expectedRevision === p.revision, '项目版本已更新，请查看最新结果再决定', 409);
     if (p.stage==='brief' && p.briefScope && p.briefScope.status!=='accepted' && ['confirm_brief','retry'].includes(kind))
       check(false,'请先补充或重新描述提案需求',409);
-    if (kind==='confirm_brief') {
+    if (kind==='restore_version') {
+      check(typeof opId==='string' && opId && text && Array.isArray(attachments) && !attachments.length,'请指定版本和恢复操作编号');
+      restoreVersion(p,text);
+    } else if (kind==='confirm_brief') {
       check(p.mode==='collab' && p.stage==='brief' && p.status==='waiting' && !p.finalReturn,'当前没有待确认任务卡',409);
       p.researchOnly = input.researchOnly === true;
       p.stage='research'; p.status='running'; note(p,'用户已确认任务卡');
@@ -1003,7 +1104,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       check(input.draftOnly === undefined || typeof input.draftOnly === 'boolean', '逐页编稿选项无效');
       check(input.materialsOnly === undefined || (input.draftOnly === true && input.materialsOnly === true), '材料包选项无效');
       check(!input.draftOnly || typeof runManuscript === 'function', '请在夜航配置文字与读图 API 后编写逐页稿', 409);
-      const candidates = p.artifacts.filter(a=>a.visual?.candidate);
+      const candidates = p.artifacts.filter(a=>a.visual?.candidate && !nonCandidateVisualRoles.has(a.visual.role));
       const directions=p.mode==='collab' ? [p.choice] : p.directions;
       const selections=input.candidateIds;
       const reason=input.overrideReason;
@@ -1018,6 +1119,8 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
         selected=p.artifacts.filter(a=>a.stage==='visual' && a.kind==='image' && !nonCandidateVisualRoles.has(a.visual?.role) && (!candidates.length || a.visual?.recommended));
         check(!candidates.length || directions.every(d=>selected.some(a=>a.visual.direction===d)),'请为每个方向选择图稿并说明采用理由',409);
       }
+      check(!selected.some(a=>a.visual?.fastAuto && (a.visual.blocked || a.visual.hardIssues?.length)),
+        '有必改项的主视觉需先修改，再进入排版',409);
       const chosen=selected.map(a=>a.storageKey);
       check(chosen.length, '没有图稿可采用', 409);
       const files = parseAttachments(attachments, [...p.attachments, ...p.artifacts], 'layout');
@@ -1052,8 +1155,8 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       check(!p.claim && (conditional || (p.stage === 'research' && p.status === 'waiting' && p.research?.ready && !p.research.digestPending && p.researchOnly)),
         '没有等待交接的研究成果', 409);
       if (conditional && p.research.strategyReturned) {
-        const previous=p.versions.findLast(v=>v.stage==='strategy' && v.research)?.research;
-        archiveVersion(p);
+        const previous=historyOf(p).findLast(v=>v.stage==='strategy' && v.research)?.research;
+        protectVersion(p);
         p.research={...p.research,strategyReturned:false,next:previous?.next || ''};
       }
       if (conditional) p.research.conditional = true;
@@ -1073,7 +1176,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       const continuing = p.stage === 'research' && !p.research?.ready && (p.status === 'waiting' || p.researchFollowup === true);
       const question = p.research?.question;
       if (continuing && question) check(text, '请回答研究问题，或选择按现有条件继续', 400);
-      archiveVersion(p);
+      protectVersion(p);
       p.researchQuestionAnswered = Boolean(continuing && (question || p.researchQuestionAnswered));
       p.researchFollowup = continuing;
       p.researchOnly = input.researchOnly === true;
@@ -1084,6 +1187,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       p.research = null;
       p.copyReview = null; delete p.copyHandoff;
       p.layoutChanges=[]; p.visualRevisions=0; delete p.finalReturn; delete p.finalReview;
+      delete p.awaitingLayoutReview; delete p.deckStyle;
       p.directions = [];
       p.choice = null;
       p.visualAdoption = null;
@@ -1100,9 +1204,16 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
           ...(continuing && question ? { question } : {}),
         });
       note(p, '已保存前版，沿用原简报重新研究' + (text ? '：' + text.slice(0, 180) : ''));
+    } else if (kind==='review_direction') {
+      check(input.expectedRevision===p.revision && !p.claim && p.stage==='layout' && p.status==='waiting' &&
+        p.awaitingLayoutReview && p.artifacts.some(a=>a.kind==='pptx' && a.stage==='layout'),
+        '请先完成本版排版，刷新后再送交终审',409);
+      delete p.awaitingLayoutReview;
+      p.stage='final'; p.status='running';
+      note(p,'已确认本版排版，送交终审');
     } else if (kind === 'deck_style') {
       check(DECK_STYLES.includes(text), '不支持的提案风格');
-      check(!p.claim && p.status !== 'running' && ['layout', 'final'].includes(p.stage), '当前状态暂不支持切换版式风格', 409);
+      check(!p.claim && ['waiting','done'].includes(p.status) && ['layout', 'final'].includes(p.stage), '当前状态暂不支持切换版式风格', 409);
       check(typeof runLayout === 'function', '当前工作台缺少排版执行器', 409);
       check(
         manuscriptArtifact(p.artifacts) ||
@@ -1110,7 +1221,6 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
         '当前项目缺少逐页稿，暂不支持切换风格',
         409,
       );
-      p.deckStyle = text;
       p.pendingDeckStyle = { style: text, returnStatus: p.status };
       p.status = 'running';
       p.error = null;
@@ -1119,13 +1229,14 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       const review=p.finalReview;
       const current=p.artifacts.findLast(a=>a.stage==='layout' && a.kind==='pptx');
       check(p.stage==='final' && p.status==='waiting' && !p.claim && review?.protocol===finalProtocol &&
-        review.outcome==='ready' && current?.name===review.pptx &&
+        review.outcome==='ready' && deliveryFor(p)?.state==='review' && current?.name===review.pptx &&
         hash(readFileSync(disk(p,current.storageKey)))===review.sha256,'当前精修版未满足验收条件',409);
       review.acceptedAt=now();
       p.status='done';
       note(p,'提案人已验收本版精修 PPTX');
     } else if (kind === 'retry') {
       check(p.status === 'failed' || (p.status==='waiting' && p.finalReturn), '当前阶段无需重试', 409);
+      if (p.artifacts.some(a=>a.kind==='pptx')) protectVersion(p);
       if (p.finalReturn && p.stage==='visual') {
         check((p.visualRevisions || 0)<3,'视觉修改已达三次',409);
         p.visualRevisions=(p.visualRevisions || 0)+1;
@@ -1138,16 +1249,16 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       check(p.status!=='running','当前阶段运行中，请在完成后发送修改意见',409);
       const reviseStrategy=input.targetStage==='strategy' && stages.indexOf(p.stage)>stages.indexOf('strategy') && p.artifacts.some(a=>a.stage==='strategy');
       const caseB=p.stage==='final' && p.status==='waiting' && p.finalReview?.protocol===finalProtocol;
-      const target=p.status==='done' || reviseStrategy || caseB ? input.targetStage ?? 'layout' : p.stage;
+      const target=p.status==='done' || reviseStrategy || caseB ? input.targetStage ?? (caseB && p.finalReview.outcome==='blocked' ? p.finalReview.returnStage : 'layout') : p.stage;
       check(stages.includes(target) && (!input.targetStage || input.targetStage===target),'返工阶段无效');
       const visual=target==='visual';
       check(!visual || (p.visualRevisions || 0)<3,'视觉修改已达三次，请先确认现有稿件',409);
       check(!visual || p.attachments.length + attachments.length <= 32,'视觉资料累计最多 32 个附件');
       const files=parseAttachments(attachments,[...p.artifacts,...p.attachments],visual ? 'visual' : 'project');
       check(text || files.length,'请输入意见或添加文件');
+      revise(p,target,text);
       p.attachments.push(...files.map(f=>({...storeFile(p,f.name,f.bytes,'attachment'),
         ...(visual && /\.(png|jpe?g)$/i.test(f.name) ? {visualOnly:true} : {})})));
-      revise(p,target,text);
       if (visual) p.visualRevisions=(p.visualRevisions || 0)+1;
       p.status='running';
       note(p,'已保存前版，按意见修改'+labels[stages.indexOf(target)]);
@@ -1206,7 +1317,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
         return;
       }
       if (parts.length === 5 && parts[3] === 'files' && req.method === 'GET') {
-        const a = [...p.artifacts, ...p.attachments, ...(p.visualAdoption?.materials ?? []), ...p.versions.flatMap(v => [...v.artifacts, ...(v.visualAdoption?.materials ?? [])])].find(
+        const a = [...versionFiles(p), ...p.versions.flatMap(v=>versionFiles({...v,attachments:v.snapshot?.extra?.attachments ?? []}))].find(
           (x) => x.storageKey === parts[4],
         );
         check(a, '文件不存在', 404);

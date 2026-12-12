@@ -39,14 +39,15 @@ function AdoptVisual({ p, act, busy }: { p: Project; act: Act; busy: boolean }) 
   const [picks, setPicks] = useState<Record<string, string>>({});
   const [reason, setReason] = useState('');
   const groups = p.mode === 'collab' && p.choice ? [p.choice] : p.directions;
-  const candidates = p.artifacts.filter((a) => a.stage === 'visual' && a.visual?.candidate);
+  const candidates = p.artifacts.filter((a) => a.stage === 'visual' && a.visual?.candidate && a.visual.role==='main');
+  const held = (a:typeof candidates[number]) => Boolean(a.visual?.fastAuto && (a.visual.blocked || a.visual.hardIssues?.length));
   const selected = groups.map((direction) => {
     const batch = candidates.filter((a) => a.visual?.direction === direction);
-    return batch.find((a) => a.url === picks[direction]) ?? batch.find((a) => a.visual?.recommended);
+    return batch.find((a) => a.url === picks[direction]) ?? batch.find((a) => a.visual?.recommended && !held(a));
   });
   const override = selected.some((a) => a && !a.visual?.recommended);
   const canAdopt =
-    !busy && (!candidates.length || selected.every(Boolean)) && (!override || Boolean(reason.trim()));
+    !busy && (!candidates.length || selected.every(a=>a && !held(a))) && (!override || Boolean(reason.trim()));
   function adopt(kind: 'draft' | 'materials' | 'layout') {
     return act(
       'adopt',
@@ -91,7 +92,7 @@ function AdoptVisual({ p, act, busy }: { p: Project; act: Act; busy: boolean }) 
                   .map((a) => {
                     const status = visualCandidateStatus(a.visual);
                     return (
-                      <option key={a.url} value={a.url}>
+                      <option key={a.url} value={a.url} disabled={held(a)}>
                         第 {a.visual?.candidate} 稿{status ? ' · ' + status : ''}
                       </option>
                     );
@@ -172,9 +173,11 @@ export function Decisions({ p, act, busy }: { p: Project; act: Act; busy: boolea
   if (p.stage === 'final')
     return (
       <div className="msg kind-done appear">
-        <div className="msg-body">{p.finalReview?.reason || '在终审与交付查看本版。'}</div>
+        <div className="msg-body">{p.delivery?.reason || p.finalReview?.reason || '在终审与交付查看本版。'}</div>
       </div>
     );
+  if (p.stage === 'layout' && p.awaitingLayoutReview)
+    return <div className="msg kind-decision appear"><div className="msg-body">打开版式检查整本提案。确认后可送交终审。</div></div>;
   if (p.stage === 'layout' && p.layoutDraftOnly)
     return (
       <div className="msg kind-decision appear">
@@ -301,7 +304,13 @@ export function ChatPanel({
     scroll = useRef<HTMLDivElement>(null);
   const [files, setFiles] = useState<File[]>([]),
     [error, setError] = useState('');
-  const [targetStage, setTargetStage] = useState<StageId>('layout');
+  const finalWaiting = p.stage==='final' && p.status==='waiting' &&
+    (p.finalReview?.outcome==='blocked' || p.finalReview?.outcome==='ready');
+  const canRevise = p.status==='done' || finalWaiting;
+  const suggested = p.finalReview?.outcome==='blocked' ? p.finalReview.returnStage :
+    p.delivery?.state==='unverified' ? 'final' : 'layout';
+  const [targetStage, setTargetStage] = useState<StageId>(suggested);
+  useEffect(()=>setTargetStage(suggested),[p.id,suggested]);
   const canAttach = p.status !== 'running';
 
   const { primary } = buildExecutionStreams(p);
@@ -329,7 +338,7 @@ export function ChatPanel({
         'message',
         draft.trim() || '请参考随附的资料。',
         f,
-        p.status === 'done' ? { targetStage } : undefined,
+        canRevise ? { targetStage } : undefined,
       ))
     ) {
       setDraft('');
@@ -423,7 +432,7 @@ export function ChatPanel({
           </p>
         )}
         <AttachmentChips items={files} remove={(i) => setFiles((fs) => fs.filter((_, n) => n !== i))} />
-        {p.status === 'done' && <RevisionStage value={targetStage} change={setTargetStage} />}
+        {canRevise && <RevisionStage value={targetStage} change={setTargetStage} />}
         {(p.status === 'done' || (p.stage === 'visual' && p.status === 'waiting')) && (
           <p className="composer-hint">
             {p.status === 'done'

@@ -103,6 +103,54 @@ function routeIssue(issue,role) {
     ...(operation==='text' ? {} : {from:'',to:'',quote:''})};
 }
 
+// A missing or partial response is not an empty list of findings. Validate the
+// whole batch in its checkpoint branch before recording any page as reviewed.
+export function readReviewIssues(output,pages,role) {
+  const issues=output?.issues;
+  if (!Array.isArray(issues) || Object.keys(output).length!==1 || issues.length>12 ||
+      issues.some(issue=>!pages.includes(issue?.page) ||
+        !['P0','P1'].includes(issue.level) || !['proposal','production'].includes(issue.impact) ||
+        ![issue.problem,issue.evidence,issue.change].every(meaningful) ||
+        // Older strict readers used responsibility stage names as operations.
+        ![...choices,'layout',...upstream].includes(issue.operation) || !['layout',...upstream].includes(issue.target) ||
+        ![issue.from,issue.to,issue.quote].every(value=>typeof value==='string') ||
+        (issue.operation==='text' && ![issue.from,issue.to].every(meaningful)))) {
+    throw invalidOutput('第 '+pages.join('、')+' 页终审回执不完整。请逐项给出本批页码、P0/P1、影响范围、实页证据、改法和责任阶段，无问题请返回空的 issues 数组。');
+  }
+  return issues.map(issue=>routeIssue(issue,role));
+}
+
+export function finalDecision({pages,receipts,pending,fast,changedPages=[],readyReason}) {
+  const reads=receipts.filter(item=>!item.truncated);
+  if (!pages.length || reads.some(item=>!meaningful(item.model) || !meaningful(item.completionId) ||
+    !/^[a-f0-9]{64}$/u.test(item.inputSha256))) {
+    throw invalidOutput('终审缺少同版审读回执、模型身份、请求编号或输入指纹。');
+  }
+  const required=fast ? ['craft'] : Object.keys(roles);
+  const missing=pages.filter(page=>required.some(role=>!reads.some(item=>
+    item.round===1 && item.role===role && item.pages?.includes(page))));
+  if (missing.length) throw invalidOutput('第 '+missing.join('、')+' 页缺少完整的初审回执。');
+  if (!fast && (!reads.some(item=>item.role==='overview' && item.round===2) ||
+      !reads.some(item=>item.role==='craft' && item.round===2))) {
+    throw invalidOutput('终审缺少第二轮全览或逐页复核回执。');
+  }
+  const unchecked=changedPages.filter(page=>!reads.some(item=>
+    item.round>1 && item.role==='craft' && item.verify && item.pages?.includes(page)));
+  if (unchecked.length) throw invalidOutput('第 '+unchecked.join('、')+' 页已修改，缺少修后复验回执。');
+
+  const blocking=pending.filter(issue=>issue.level==='P0');
+  if (!blocking.length) return {auditComplete:true,outcome:'ready',reason:readyReason};
+  const blockingPages=[...new Set(blocking.map(issue=>issue.page))].sort((a,b)=>a-b);
+  const returnStage=blocking.find(issue=>upstream.includes(issue.target))?.target ?? 'layout';
+  const first=blocking.find(issue=>issue.target===returnStage) ?? blocking[0];
+  return {
+    auditComplete:true,outcome:'blocked',blockingPages,returnStage,
+    reason:'第 '+blockingPages.join('、')+' 页有 '+blocking.length+' 条必改项。请先回到'+stageNames[returnStage]+
+      '处理第 '+first.page+' 页的「'+first.problem+'」，再提交终审。',
+    ...(fast ? {advisoryNotes:blocking.map(issue=>'P'+issue.page+': '+issue.problem)} : {}),
+  };
+}
+
 const policy='以 Brief 的本轮交付为准。影响本轮提案的标 impact=proposal。P0 只用于已证实的事实或数据错写、违反已确认要求、关键图文缺失或不可辨认。逐项定位出错的原字、数据或被挡住的位置。P1 用于可读的长句、换行、留白、美术和局部表达；建议改美观或加快阅读时填 P1。已注明品牌待定、客户待选等正常提案事项按实情保留。只影响后续制版、印刷或发布的待核资料标 impact=production、P1。';
 const operations='每项填页码、严重程度、问题、实际证据、改法和责任。operation=text 时给能在本页 title、眉标 label 或单条 points 找到的唯一原文 from、短的替换 to 和本版原材料逐字引用 quote。同义精简的 quote 可空。保持数据、限定和方向，已核事实写准，待核说明写清。图表口径混排时，在同页将有直接依据的数据分别写清各自对象和时期。gallery 对单张作品图加展框和极简展签。comparison 等比优化并排图。reflow 调中文断行。rhythm 调页脚对比和节奏。shadows 清理默认投影。凡需变更已定策略、主副标、补商品事实或重绘原图，用 hold 且给实际责任阶段。眉标或说明不准确可由版式改字。无法用上述改法完成的版式意见填 note。直修和 note 的 target 填 layout。非 text 项的 from、to、quote 填空。同一项在本批只报一次，P1 每页合并为最值得做的一条。';
 
@@ -138,14 +186,9 @@ async function audit({call,plan,edition,round,selected,prior=[],verify=false,rec
       const middle=Math.ceil(numbers.length/2);
       return (await independentCalls([numbers.slice(0,middle),numbers.slice(middle)],batch=>readRole(role,batch))).flat();
     }
-    const issues=response.parsedOutput?.issues;
-    if (!Array.isArray(issues) || issues.some(issue=>!numbers.includes(issue?.page) ||
-      !['P0','P1'].includes(issue.level) || !['proposal','production'].includes(issue.impact) ||
-      ![issue.problem,issue.evidence,issue.change].every(meaningful))) {
-      throw invalidOutput('终审意见须有本批页码、P0/P1、影响范围、实际证据和改法');
-    }
+    const issues=readReviewIssues(response?.parsedOutput,numbers,role);
     receipts.push({round,role,pages:numbers,verify,model:response.model,completionId:response.threadId,inputSha256:response.inputPacketHash});
-    return issues.map(issue=>routeIssue(issue,role));
+    return issues;
   }
   for (let i=0;i<selected.length;i+=4) {
     const numbers=selected.slice(i,i+4);
@@ -386,6 +429,10 @@ async function verifyPrintedText({call,slide,edition,round,receipts,onEvent,issu
     [{path,mediaType:'image/png',sha256:hash}],object({transcript:text,legibility:{...text,enum:['readable','unreadable']}}),
     {delegate:true,context:JSON.stringify({页码:issue.page,原始页图指纹:page.sha256,裁片位置:geometry})});
   const answer=result.parsedOutput;
+  if (!['readable','unreadable'].includes(answer?.legibility) || typeof answer.transcript!=='string' ||
+      (answer.legibility==='readable' && !meaningful(answer.transcript))) {
+    throw invalidOutput('第 '+issue.page+' 页局部核读缺少实际文字或可读性判断。');
+  }
   receipts.push({round,role:'printText',pages:[issue.page],verify:true,model:result.model,completionId:result.threadId,
     inputSha256:result.inputPacketHash,observation:[answer?.legibility,answer?.transcript,'局部图 '+hash].filter(Boolean).join(' ')});
   return answer?.legibility==='readable' && meaningful(answer.transcript) && norm(answer.transcript).includes(fragment) ?
@@ -639,7 +686,7 @@ async function contactSheet(edition,dir,signal) {
 async function overview({call,current,round,receipts}) {
   const result=await call('这是修后整套提案的全览拼图。只检查全册节奏、章节标识、页码和主次。需要细看时写出对应页码，后续会用逐页实图复验。',
     [current.contact],object({observation:text}),{delegate:true,context:JSON.stringify({轮次:round,页数:current.plan.pages.length})});
-  if (typeof result.parsedOutput?.observation!=='string') throw invalidOutput('全览审读须记录所见');
+  if (!meaningful(result?.parsedOutput?.observation)) throw invalidOutput('全览审读须记录所见');
   receipts.push({round,role:'overview',model:result.model,completionId:result.threadId,inputSha256:result.inputPacketHash,
     observation:result.parsedOutput.observation});
 }
@@ -717,12 +764,11 @@ async function fastAutoReviewDeck({project,plan,original,allPages,dir,call,onEve
       verify ? '仅核对已修改页面，只保留仍未解决的明显问题。' : '只报真正影响提案交付的明显问题，轻微主观偏好跳过。',
       policy,operations,
     ].join('\n'),images,issueSchema(numbers),{delegate:true,context:JSON.stringify(context)});
-    const issues=response.parsedOutput?.issues;
-    if (!Array.isArray(issues)) return [];
+    const issues=readReviewIssues(response?.parsedOutput,numbers,'craft');
+    if (response.parsedOutput.issues.some(issue=>issue.level==='P0' && issue.impact==='production'))
+      throw invalidOutput('第 '+numbers.join('、')+' 页的 P0 与后续制作提示矛盾。请核实影响本轮提案的必改项，仅制作待核标为 P1。');
     receipts.push({round,role:'craft',pages:numbers,verify,model:response.model,completionId:response.threadId,inputSha256:response.inputPacketHash});
-    return issues.filter(issue=>numbers.includes(issue?.page) && ['P0','P1'].includes(issue.level) &&
-      ['proposal','production'].includes(issue.impact) && [issue.problem,issue.evidence,issue.change].every(meaningful))
-      .map(issue=>routeIssue(issue,'craft'));
+    return issues;
   };
   const firstIssues=(await independentCalls(batches,numbers=>auditBatch(numbers,1,false))).flat();
   let current={plan,edition:original};
@@ -738,19 +784,17 @@ async function fastAutoReviewDeck({project,plan,original,allPages,dir,call,onEve
       .map(issue=>appliedPages.has(issue.page) && !issue.blockedBy ? {...issue,blockedBy:'自动直修后复检仍存在，建议人工微调或重排'} : issue);
     pending=mergeIssues([...pending,...rechecked]);
   }
-  const blocking=pending.filter(issue=>issue.level==='P0');
-  const reason=blocking.length
-    ? '自动模式快速终审已完成并直修 '+applied.length+' 项，另有 '+blocking.length+' 条待确认提示已写入终审记录，可直接下载本版 PPTX。'
-    : '自动模式快速终审已完成，直修 '+applied.length+' 项，已输出可下载 PPTX。';
-  const record=await saveRecord(dir,makeRecord({rounds:changedPages.length?2:1,original,current,receipts,applied,pending,reason}));
+  const rounds=changedPages.length?2:1;
+  const decision=finalDecision({pages:allPages,receipts,pending,fast:true,changedPages,
+    readyReason:'自动模式快速终审已完成，直修 '+applied.length+' 项，已输出可下载 PPTX。'});
+  const record=await saveRecord(dir,makeRecord({rounds,original,current,receipts,applied,pending,reason:decision.reason}));
   const reviewPlan='终审逐页稿-'+current.edition.batch+'.plan.json';
   await writeFile(join(dir,reviewPlan),JSON.stringify(current.plan)+'\n',{flag:'wx',mode:0o600});
   return {artifacts:[...current.artifacts.map(item=>({...item,finalLayout:true})),
     {name:reviewPlan,kind:'text',finalLayout:true},{name:current.contact.name,kind:'image'},record],
-    finalReview:{protocol:finalProtocol,mode:'fast-auto',outcome:'ready',pages:allPages,reason,rounds:changedPages.length?2:1,changed:applied.length,
+    finalReview:{protocol:finalProtocol,mode:'fast-auto',...decision,pages:allPages,rounds,changed:applied.length,
       originalPptx:original.file,pptx:current.edition.file,sha256:current.edition.sha256,
-      contact:current.contact.name,report:record.name,
-      ...(blocking.length?{blockingPages:[...new Set(blocking.map(issue=>issue.page))],advisoryNotes:blocking.map(issue=>`P${issue.page}: ${issue.problem}`)}:{})}};
+      contact:current.contact.name,report:record.name}};
 }
 
 export async function reviewFinalDeck({project,manuscript,dir,call,onEvent,signal}) {
@@ -807,17 +851,14 @@ export async function reviewFinalDeck({project,manuscript,dir,call,onEvent,signa
       prior,keep:current.remaining,verify:true,receipts,onEvent});
     pending=await qualifyCritical({call,current,pending,round:rounds,receipts,onEvent,project});
   }
-  const blocking=pending.filter(issue=>issue.level==='P0');
-  const outcome=blocking.length?'blocked':'ready';
-  const reason=blocking.length?'终审还有 '+blocking.length+' 条必改项，请查看证据和责任阶段。':
-    '终审已完成 '+rounds+' 轮，修订 '+applied.length+' 项，请验收本版 PPTX。';
-  const record=await saveRecord(dir,makeRecord({rounds,original,current,receipts,applied,pending,reason}));
+  const decision=finalDecision({pages:allPages,receipts,pending,fast:false,
+    readyReason:'终审已完成 '+rounds+' 轮，修订 '+applied.length+' 项，请验收本版 PPTX。'});
+  const record=await saveRecord(dir,makeRecord({rounds,original,current,receipts,applied,pending,reason:decision.reason}));
   const reviewPlan='终审逐页稿-'+current.edition.batch+'.plan.json';
   await writeFile(join(dir,reviewPlan),JSON.stringify(current.plan)+'\n',{flag:'wx',mode:0o600});
   return {artifacts:[...current.artifacts.map(item=>({...item,finalLayout:true})),
     {name:reviewPlan,kind:'text',finalLayout:true},{name:current.contact.name,kind:'image'},record],
-    finalReview:{protocol:finalProtocol,outcome,pages:allPages,reason,rounds,changed:applied.length,
+    finalReview:{protocol:finalProtocol,...decision,pages:allPages,rounds,changed:applied.length,
       originalPptx:original.file,pptx:current.edition.file,sha256:current.edition.sha256,
-      contact:current.contact.name,report:record.name,
-      ...(blocking.length?{blockingPages:[...new Set(blocking.map(issue=>issue.page))],returnStage:blocking.find(issue=>issue.target!=='layout')?.target ?? 'layout'}:{})}};
+      contact:current.contact.name,report:record.name}};
 }

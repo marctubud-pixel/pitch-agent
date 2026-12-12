@@ -331,6 +331,7 @@ else {
   assert.equal(state.status,'waiting');
   assert(state.finalReview,JSON.stringify({stage:state.stage,status:state.status,error:state.error,finalReturn:state.finalReturn,events:state.events.slice(-8)}));
   assert.equal(state.finalReview.outcome,'ready',JSON.stringify(state.finalReview));
+  assert.equal(state.finalReview.auditComplete,true);
   assert.equal(state.finalReview.rounds,2);
   assert.equal(state.finalReview.changed,3);
   assert.equal(state.finalReview.acceptedAt,undefined);
@@ -416,6 +417,7 @@ else {
   state=await wait(await request({kind:'message',expectedRevision:state.revision,targetStage:'final',text:'复看这一版'}));
   assert.equal(state.status,'waiting');
   assert.equal(state.finalReview.outcome,'blocked');
+  assert.equal(state.finalReview.auditComplete,true);
   assert.equal(state.finalReview.returnStage,'strategy');
   assert.equal(state.finalReview.rounds,2);
   assert.ok(state.finalReview.blockingPages.includes(8));
@@ -431,6 +433,7 @@ else {
   await writeFile(unreadableCase,'1');
   state=await wait(await request({kind:'message',expectedRevision:state.revision,targetStage:'final',text:'复看裁片'}));
   assert.equal(state.finalReview.outcome,'blocked');
+  assert.equal(state.finalReview.auditComplete,true);
   assert.equal(state.finalReview.returnStage,'layout');
   assert.deepEqual(state.finalReview.blockingPages,[4]);
   const unreadableReport=state.artifacts.find(item=>item.name===state.finalReview.report).text;

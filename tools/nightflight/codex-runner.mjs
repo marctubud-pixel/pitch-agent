@@ -1731,7 +1731,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
         await writeFile(join(dir,'visual-review-set.json'),JSON.stringify(comparison,null,2),{flag:'wx',mode:0o600});
         holdSimilarPosterDirections(comparison,representatives);
       }
-      // Generate real category-aware extension (延展图) + physical/media mockup (样机图) for EVERY candidate draft in each direction
+      // Do not spend more image calls on a fast candidate already known to be unusable.
       if (desktop && !visualSearch && project.generateVisualDerivatives !== false) {
         const outputKind = classifyVisualOutputKind({ project, packaging, poster });
         const derivativeTasks = [];
@@ -1741,6 +1741,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
           const slogan = selected.get(direction)?.main || direction;
           const orderedDrafts = [...drafts].sort((a, b) => Number(!!b.visual.recommended) - Number(!!a.visual.recommended));
           for (const draft of orderedDrafts) {
+            if (draft.visual.fastAuto && draft.visual.blocked) continue;
             const candNum = draft.visual.candidate ?? 1;
             const candImage = images[candNum - 1];
             if (!candImage) continue;
@@ -1765,7 +1766,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
           }
         }
         if (derivativeTasks.length) {
-          await onEvent?.('正在为全部 ' + directionBatches.length + ' 个方向的每版候选主视觉生成对应延展图与实景样机（共 ' + derivativeTasks.length + ' 张）');
+          await onEvent?.('正在为候选主视觉生成延展图与实景样机（共 ' + derivativeTasks.length + ' 张）');
           const batchSize = 3;
           for (let i = 0; i < derivativeTasks.length; i += batchSize) {
             signal?.throwIfAborted();

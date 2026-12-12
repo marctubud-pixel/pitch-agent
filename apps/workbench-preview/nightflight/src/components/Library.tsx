@@ -7,14 +7,16 @@ interface Catalog { projects:Entry[]; files:Asset[] }
 const uploads = 'uploads';
 const day = (date?:string) => date ? new Date(date).toLocaleDateString('zh-CN') : '';
 
-export function Library({initialId, projects, close, open, pick, create}:{
+export function Library({initialId, projects, close, open, pick, create, restored}:{
   initialId?:string; projects:Summary[]; close:()=>void; open?:(p:Project)=>void;
+  restored?:(project:Project)=>void;
   pick?:(file:File)=>void; create?:()=>void;
 }) {
   const [catalog,setCatalog] = useState<Catalog>({projects:[],files:[]});
   const [selected,select] = useState(initialId || ''), [mobile,setMobile] = useState(!!initialId);
   const [query,search] = useState(''), [industry,setIndustry] = useState(''), [client,setClient] = useState('');
   const [project,setProject] = useState<Project>(), [error,setError] = useState(''), [busy,setBusy] = useState(false);
+  const [confirmId,confirm] = useState(''), [notice,announce] = useState('');
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let active = true;
@@ -32,7 +34,7 @@ export function Library({initialId, projects, close, open, pick, create}:{
   const isUploads=selected===uploads;
   const id=isUploads ? undefined : entry?.id;
   useEffect(() => {
-    let active=true; setProject(undefined);
+    let active=true; setProject(undefined); confirm(''); announce('');
     if(id) api<{project:Project}>(endpoint(id)).then(v=>{if(active)setProject(v.project)}).catch(e=>{if(active)setError(e.message)});
     return ()=>{active=false};
   },[id]);
@@ -41,6 +43,19 @@ export function Library({initialId, projects, close, open, pick, create}:{
   const industries=[...new Set(catalog.projects.map(x=>x.industry).filter(Boolean))];
   const filtered=Boolean(client || industry || needle);
   function show(key:string){select(key);setMobile(true)}
+  async function restore(restoreId:string) {
+    if (!p || busy || !restoreId || restoreId!==confirmId) return;
+    setBusy(true); announce(''); setError('');
+    try {
+      const {project:next}=await api<{project:Project}>(endpoint(p.id)+'/action',{
+        kind:'restore_version', text:restoreId, expectedRevision:p.revision, opId:crypto.randomUUID(),
+      });
+      setProject(next); restored?.(next); confirm('');
+      announce(next.versions?.at(-1)?.restoreId ? '已恢复。恢复前的进度已保存在版本历史首行。' :
+        '已恢复。恢复前的原件不完整，仅留存剩余文件。');
+    } catch(e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
   async function upload(files:File[]) {
     setBusy(true); setError('');
     try {
@@ -92,7 +107,27 @@ export function Library({initialId, projects, close, open, pick, create}:{
           <p className="mono-label">{[entry.industry,day(entry.date)].filter(Boolean).join(' · ')}</p><h2 className="lib-title">{entry.name}</h2>
           <dl className="lib-meta">{[['客户',entry.client],['品牌',entry.brand],['行业',entry.industry],['更新日期',day(entry.date)],['项目状态',projectStatus(p)]].filter(([,v])=>v).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
           <p className="lib-desc">{p.brief}</p>{open && <button className="btn" onClick={()=>open(p)}>进入这个项目 →</button>}
+          {!!p.versions?.length && <section className="nf-versions" aria-label="版本历史">
+            <h3 className="sub-title">版本历史 · {p.versions.length}</h3>
+            {notice && <p role="status">{notice}</p>}
+            {p.status==='running' && !pick && <p>当前任务结束后可恢复历史版本。</p>}
+            {p.versions.map((v,i)=><div className="nf-version" key={v.restoreId || v.at+i}>
+              <div className="nf-version-row">
+                <span><strong>{v.restoreLabel || '第 '+(i+1)+' 版'}</strong><time>{new Date(v.at).toLocaleString('zh-CN',{hour12:false})}</time></span>
+                {!pick && v.restoreId && p.status!=='running' && confirmId!==v.restoreId &&
+                  <button className="btn btn-sm" disabled={busy} onClick={()=>{confirm(v.restoreId!);announce('')}}>恢复此版</button>}
+              </div>
+              {v.restoreUnavailable && <small>{v.restoreUnavailable}</small>}
+              {!pick && v.restoreId && confirmId===v.restoreId && <div className="nf-restore">
+                <p>将恢复当时的方案、附件与流程进度。会先保存当前进度，不会启动生成。缺失或损坏的原件无法还原。</p>
+                <button className="btn btn-dark btn-sm" disabled={busy} onClick={()=>restore(v.restoreId!)}>确认恢复</button>
+                <button className="link-btn" disabled={busy} onClick={()=>confirm('')}>取消</button>
+                {error && <p role="alert">{error}</p>}
+              </div>}
+              {!!v.artifacts.length && <details><summary>查看文件 · {v.artifacts.length}</summary>{fileRows(v.artifacts)}</details>}
+            </div>).reverse()}
+          </section>}
           <h3 className="sub-title">文件 · {files.length}</h3>{fileRows(files)}{!files.length && <p className="empty">这个项目还没有文件。</p>}
-          {p.versions?.map((v,i)=><details className="block" key={v.at}><summary>修订前的版本 {i+1} · {day(v.at)}</summary>{fileRows(v.artifacts)}</details>)}
+
         </>}</section></div></div></div></div>
 }

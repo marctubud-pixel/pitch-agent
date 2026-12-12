@@ -473,9 +473,10 @@ export function Workspace({
         {!decks.length && !preview && (
           <p className="empty">版式完成后，可在这里翻看预览并下载可编辑 PPTX。</p>
         )}
+        {decks.length>0 && p.delivery && !p.delivery.cleared && <p className="nf-clearance">{p.delivery.reason}</p>}
         {decks.map((f) => (
           <a className="btn lib-entry" key={f.url} href={safeURL(f.url)} download={f.name}>
-            下载可编辑 PPTX ↓
+            {p.delivery && !p.delivery.cleared ? '下载待核稿 PPTX ↓' : '下载可编辑 PPTX ↓'}
           </a>
         ))}
 
@@ -496,7 +497,7 @@ export function Workspace({
         )}
         <button type="button" className="btn lib-entry" onClick={library}>
           <Icon name="library" />
-          打开比稿资料库
+          打开比稿资料库{p.versions?.length ? ' · 版本历史' : ''}
         </button>
       </section>
     </div>

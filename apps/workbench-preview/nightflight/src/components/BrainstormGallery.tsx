@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import BrainstormDelivery from './BrainstormDelivery';
+import type { Entry } from './brainstormArchive';
 import { BrainstormDialog, DownloadText } from './BrainstormDialog';
 import { code, maxParents, modes, note, type Session, type Piece, type Round } from './brainstormTypes';
 
@@ -17,6 +19,8 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
   const special=roundId==='favorites'||roundId==='selected';
   const list=history.filter(h=>roundId==='favorites'?s.favorites.includes(h.piece.id):roundId==='selected'?selected.includes(h.piece.id):round===h.round);
   const done=list.filter(h=>h.piece.status==='done'&&h.piece.url);
+  const [delivery,deliver]=useState<Entry[]>();
+  const batch=special||!selected.length?done:history.filter(v=>selected.includes(v.piece.id)&&v.piece.status==='done'&&v.piece.url);
   const [active]=show;
   const running=s.rounds.some(r=>r.status==='running');
   const label=(id:string)=>get(id)?.n||id;
@@ -49,7 +53,9 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
           <option value="selected">已勾选 {selected.length}</option>
           <option value="favorites">候选收藏 {s.favorites.length}</option>
         </select></div>
-      <button className="bs-outline" onClick={edit}>查看创意原点</button>
+      <div className="bs-row"><button className="bs-outline" onClick={edit}>查看创意原点</button>
+        <button className="btn btn-dark" disabled={!batch.length} onClick={()=>deliver(batch)}
+          title={special||!selected.length?'打包当前列表的已完成作品':'打包跨轮勾选作品'}>延展与打包 · {batch.length}</button></div>
     </div>
     <div className="bs-line bs-tabs">
       <div className="bs-tablist">{[['latest','本轮'],['selected','已勾选 '+selected.length],['favorites','候选收藏 '+s.favorites.length]].map(([key,t])=>
@@ -104,7 +110,7 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
           return <article className="bs-pane" key={id}>
             <button className="bs-image" aria-label="放大原图" onClick={()=>enlarge(p.url||'')}><img src={p.url} alt={n}/></button>
             <div className="bs-line"><div className="bs-row"><span>{n}</span>{controls(id)}</div>
-              <div className="bs-row"><a href={p.url} download>下载原图</a><button className="bs-outline" disabled={busy} onClick={()=>adopt(p,r)}>转入新提案</button></div></div>
+              <div className="bs-row"><a href={p.url} download>下载原图</a><button className="bs-outline" onClick={()=>deliver([hit])}>延展与打包</button><button className="bs-outline" disabled={busy} onClick={()=>adopt(p,r)}>转入新提案</button></div></div>
             {info&&<div className="bs-explain"><strong>{p.title}</strong><p>{p.idea}</p>
               <small>{r.refs.filter(v=>p.refIds.includes(v.id)).map(v=>v.title+'　'+v.take).join(' / ')}</small></div>}
           </article>
@@ -112,5 +118,6 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
       </div>
       {zoom&&<div className="bs-zoom" onClick={()=>enlarge('')}><img src={zoom} alt="原图"/><button>收起原图 ×</button></div>}
     </BrainstormDialog>}
+    {delivery&&<BrainstormDelivery entries={delivery} close={()=>deliver(undefined)}/>}
   </section>;
 }

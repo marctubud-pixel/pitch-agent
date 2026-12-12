@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readInputs } from './codex-runner.mjs';
@@ -218,6 +218,11 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
           round.images = plan.map(concept => ({...concept, id:randomUUID(), status:'pending'}));
           save(s);
         }
+        const fingerprint = bytes=>createHash('sha256').update(bytes).digest('hex');
+        const seen = new Map();
+        for (const [i,priorImage] of round.images.entries()) {
+          if (priorImage.status==='done') seen.set(priorImage.sha256 || fingerprint(readFileSync(pathOf(s,priorImage))),i+1);
+        }
         // Serial drawing keeps the local model bridge cancellable and bounds spend on failure.
         for (const image of round.images) {
           signal.throwIfAborted();
@@ -229,8 +234,12 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
               parents:parents.filter(p => image.parentIds.includes(p.id)),
               refs:refs.filter(r => image.refIds.includes(r.id))}));
             signal.throwIfAborted();
+            check(imageType(bytes),'未得到可用的图片');
+            const sha256=fingerprint(bytes);
+            check(!seen.has(sha256),'与本轮第 '+seen.get(sha256)+' 张原图完全重复，请单独重试。');
             const file = asset(s,bytes);
-            Object.assign(image, {status:'done', assetId:file.id, format:file.format, url:file.url});
+            seen.set(sha256,round.images.indexOf(image)+1);
+            Object.assign(image, {status:'done', sha256, assetId:file.id, format:file.format, url:file.url});
           } catch (error) {
             signal.throwIfAborted();
             image.status = 'failed';

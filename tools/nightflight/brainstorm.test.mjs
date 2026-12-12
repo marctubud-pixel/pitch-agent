@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { crc32, deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -13,6 +14,13 @@ import { createNightflight } from './service.mjs';
 import { pythonBinary } from './runtime-dependencies.mjs';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC','base64');
+// Valid single-pixel PNGs, each with distinct RGB data.
+function swatch(red) {
+  if (red===4) return png;
+  const data=Buffer.concat([Buffer.from('IDAT'),deflateSync(Buffer.from([0,red,5,7]))]);
+  const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b};
+  return Buffer.concat([png.subarray(0,33),u32(data.length-4),data,u32(crc32(data)),png.subarray(-12)]);
+}
 const items = [1,2,3].map(i => ({id:'gallery'+i, title:'参考'+i, take:'借构图', avoid:'避开标志'}));
 const brief = '茶礼盒', seed = '倒影';
 const base = '/api/brainstorm';
@@ -38,7 +46,7 @@ function setup(t, custom = {}) {
     },
     async draw(options) {
       draws.push(options);
-      return png;
+      return swatch(draws.length);
     },
     ...custom,
   };
@@ -217,7 +225,7 @@ test('partial failure retries only requested failed work using its original snap
   let count = 0;
   const {create,request,settled,plans} = setup(t,{async draw() {
     if (++count === 3 || count === 4) throw Error('sk-do-not-leak');
-    return png;
+    return swatch(count);
   }});
   const url = await create();
   await request(url,{action:'start',mode:'free'});
@@ -238,7 +246,7 @@ test('missing model credentials stop the batch without losing completed images',
   let count = 0;
   const {request,create,settled} = setup(t,{async draw() {
     if (++count === 2) throw Error('请填写这个服务的 API Key。');
-    return png;
+    return swatch(count);
   }});
   const url = await create();
   await request(url,{action:'start',mode:'free'});
@@ -257,7 +265,7 @@ test('stop, interrupted reopen and late results cannot trigger or overwrite anot
   let count = 0;
   const {request,create,close,reopen,root,settled} = setup(t,{async draw() {
     if (++count===2) { drawing.resolve(); await gate.promise; }
-    return png;
+    return swatch(count);
   }});
   const url = await create({brief,uploads:[upload('原图.png',png)]});
   const start = {action:'start',mode:'free'};
@@ -286,4 +294,24 @@ test('stop, interrupted reopen and late results cannot trigger or overwrite anot
   await request(url,{action:'retry',roundId:r.id});
   assert.equal((await settled(url)).rounds[0].status,'done');
   assert.equal(count,11);
+});
+
+test('identical files never count as ten works, including retries after restart',async t=>{
+  let i=0;
+  const {request,create,settled,close,reopen}=setup(t,{async draw(){return ++i<=11 ? png : swatch(i)}});
+  const url=await create();
+  await request(url,{action:'start',mode:'free'});
+  const [r]=(await settled(url)).rounds;
+  assert.equal(r.status,'partial');
+  assert.equal(r.images.filter(x=>x.status==='done').length,1);
+  assert.match(r.images[1].error,/完全重复/);
+  close();reopen();
+  const retry={action:'retry',roundId:r.id};
+  await request(url,{...retry,id:r.images[1].id});
+  assert.equal((await settled(url)).rounds[0].images[1].status,'failed');
+  await request(url,retry);
+  const [final]=(await settled(url)).rounds;
+  assert.equal(final.status,'done');
+  assert.equal(new Set(final.images.map(x=>x.sha256)).size,10);
+  assert.equal(final.images[0].url,r.images[0].url);
 });

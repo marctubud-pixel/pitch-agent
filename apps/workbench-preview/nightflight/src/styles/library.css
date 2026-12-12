@@ -77,3 +77,13 @@
   .lib-files li { grid-template-columns: 17px 1fr; }
   .lib-file-act { grid-column: 2; flex-direction: row; align-items: center; }
 }
+
+.nf-versions { margin: 26px 0; max-height: 410px; overflow: auto; }
+.nf-version { padding: 14px 0; border-top: var(--rule); font-size: 14px; }
+.nf-version time,.nf-version small { display:block; font-size:12px; color:var(--mute); margin-top:4px; }
+.nf-version-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }
+.nf-version summary { margin-top:9px; cursor:pointer; font-size:13px; }
+.nf-restore,.nf-clearance { margin: 12px 0; padding: 12px 14px; background: #f6eee0; color: #704624; line-height:1.6; font-size:14px; overflow-wrap:anywhere; }
+.nf-restore .btn { margin: 10px 14px 0 0; }
+.nf-clearance strong { display:block; margin-bottom:3px; }
+.nf-clearance.ok,.nf-versions [role=status] { background:#e9f0e9; color:#2a543f; padding:12px 14px; }
