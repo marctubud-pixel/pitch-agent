@@ -1,13 +1,19 @@
-import { useEffect, useRef, type KeyboardEventHandler, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode } from 'react';
 
 export function BrainstormDialog({ title, children, close, kind = '', escape, onKeyDown }: {
   title: string; children: ReactNode; close: () => void; kind?: string; escape?: () => void; onKeyDown?:KeyboardEventHandler<HTMLDialogElement>
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
+    const trigger = document.activeElement;
     dialog.showModal();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected && !trigger.matches(':disabled')) {
+        trigger.focus({preventScroll:true});
+      }
+    };
   }, []);
   return <dialog ref={ref} className={'bs-modal ' + kind} aria-label={title}
     onKeyDown={onKeyDown} onCancel={e => { e.preventDefault(); (escape || close)(); }}>
