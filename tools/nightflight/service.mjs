@@ -206,6 +206,7 @@ function publicView(p) {
       const deck=v.artifacts.some(a=>a.kind==='pptx');
       const ready=snapshot?.format===1 && snapshot.id && snapshot.digest && snapshot.extra;
       const label=!ready ? '旧稿' : snapshot.extra.status==='failed' ? '中断前进度' :
+        snapshot.legacyDeck ? '旧版排版 · 待核验' :
         snapshot.cleared ? (v.finalReview?.acceptedAt ? '已验收' : '已生成') :
         v.finalReview?.outcome==='blocked' ? '必改项待处理' :
         snapshot.extra.awaitingLayoutReview ? '排版稿' :
@@ -388,6 +389,13 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
     } catch { /* A missing or unreadable original must not promote a partial version. */ }
     return null;
   }
+  // Earlier desktop editions could keep a previous review after switching
+  // decks. Pin the actual current bytes as a draft, never as reviewed files.
+  function legacyDeck(p) {
+    const r=p.finalReview;
+    const decks=p.artifacts.filter(a=>a.stage==='layout' && a.kind==='pptx');
+    return Boolean(r?.sha256 && !r.auditComplete && decks.length===1 && !decks[0].storedHash && decks[0].name!==r.pptx);
+  }
   function protectVersion(p, overrides={}) {
     const state = workflow(p);
     const version = archiveVersion(p);
@@ -406,7 +414,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       }
     }
     const cleared=extra.status==='done' && deliveryFor({...p,...overrides})?.cleared===true;
-    const manifest={format:1,id:randomUUID(),extra,legacyHashes,cleared};
+    const manifest={format:1,id:randomUUID(),extra,legacyHashes,cleared,legacyDeck:legacyDeck(p)};
     version.snapshot={...manifest,digest:versionDigest(p,version,manifest)};
   }
   function restoreVersion(p,id) {
@@ -429,7 +437,9 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
         (!file.visual?.sha256 || file.visual.sha256===expected),intact,409);
     }
     const review=restored.finalReview;
-    if (review?.sha256) check(restored.artifacts.some(a=>a.kind==='pptx' && a.name===review.pptx &&
+    if (snapshot.legacyDeck) {
+      check(legacyDeck(restored) && !snapshot.cleared,intact,409);
+    } else if (review?.sha256) check(restored.artifacts.some(a=>a.kind==='pptx' && a.name===review.pptx &&
       (a.storedHash || snapshot.legacyHashes[a.storageKey])===review.sha256),intact,409);
     check((restored.visualAdoption?.artifacts ?? []).every(key=>restored.artifacts.some(a=>a.storageKey===key && a.kind==='image')),intact,409);
     // Append the outgoing state and replace the active pointer in the same

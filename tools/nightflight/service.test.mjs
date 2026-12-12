@@ -1035,3 +1035,24 @@ test('two posters from one campaign each receive only their own image and cannot
   assert.deepEqual(board.finding.images.map(i=>[i.title,i.sourceUrl]),[['画面来自b',url+'/b.png']]);
   assert.equal(board.finding.implication,'只属于b');
 });
+
+test('an old layout with a differently named review can be recovered only as its own pinned draft',async t=>{
+  const p=await approvedEdition(t,async()=>{throw Error('模拟返工中断');},{legacy:true,
+    finalReview:{protocol:'case-b-1.2.0',outcome:'ready',acceptedAt:'2026-01-01',pptx:'superseded.pptx',sha256:'0'.repeat(64)}});
+  const before=await p.read();
+  assert.equal(before.delivery.state,'stale');
+  await p.action({kind:'message',targetStage:'visual',expectedRevision:before.revision,text:'重排'});
+  const failed=await p.settled();
+  assert.match(failed.versions[0].restoreLabel,/待核验/);
+  const path=join(p.root,'example','files','approved.pptx');
+  await writeFile(path,'changed');
+  assert.equal((await p.action(restoreAction(failed))).status,409);
+  await writeFile(path,'approved.pptx');
+  const response=await p.action(restoreAction(failed));
+  assert.equal(response.status,200);
+  const result=response.data.project;
+  assert.equal(result.delivery.state,'stale');
+  assert.equal(result.delivery.cleared,false);
+  assert.deepEqual(result.finalReview,before.finalReview);
+  assert.equal(await p.download(result.artifacts.find(a=>a.kind==='pptx').url),'approved.pptx');
+});
