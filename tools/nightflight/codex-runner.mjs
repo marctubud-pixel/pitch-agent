@@ -1734,6 +1734,13 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
       // Do not spend more image calls on a fast candidate already known to be unusable.
       if (desktop && !visualSearch && project.generateVisualDerivatives !== false) {
         const outputKind = classifyVisualOutputKind({ project, packaging, poster });
+        // Use the same human-supplied context as the creative task. Keep
+        // uploaded text and feedback local to the selector, out of the prompt.
+        const sceneBrief = outputKind === 'event' ? project.brief || '' : [
+          project.brief,
+          ...inputs.texts.filter(t => t.text && project.attachments?.some(a => a.name === t.name)).map(t => t.text),
+          ...(project.feedback ?? []).filter(f => f.stage === 'visual' && (!f.source || f.source === 'user')).map(f => f.text),
+        ].filter(Boolean).join('\n');
         const derivativeTasks = [];
         for (const {direction, images, drafts} of directionBatches) {
           const dirIndex = Math.max(0, all.indexOf(direction));
@@ -1757,9 +1764,13 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
               mainFormat: mainFormat || 'portrait',
               direction,
               slogan,
-              brief: project.brief || '',
+              brief: sceneBrief,
+              title: project.title,
               directionIndex: dirIndex,
             });
+            if (!specs.some(spec => spec.role === 'mockup')) {
+              await onEvent?.('「' + direction + '」第 ' + candNum + ' 稿没有符合简报限制的默认场景，跳过样机。');
+            }
             for (const spec of specs) {
               derivativeTasks.push({ direction, dirNum, candNum, candImage, spec });
             }
@@ -1797,6 +1808,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
                     format: actualFormat,
                     label: spec.label,
                     subject: spec.subject,
+                    ...(spec.scene ? {scene:spec.scene,sceneProfile:spec.sceneProfile} : {}),
                   },
                 };
               }),

@@ -1,7 +1,7 @@
 import { pagePlan } from '../nightflight/src/components/brainstormEditorial';
 import { describe,expect,it } from 'vitest';
 import { unzipSync } from 'fflate';
-import { deliveryText,duplicates,filenames,localAsset,presets,scenes,validate,zipWriter,type Source } from '../nightflight/src/components/brainstormArchive';
+import { deliveryPlan,deliveryText,duplicates,filenames,localAsset,presets,scenes,validate,zipWriter,type Source } from '../nightflight/src/components/brainstormArchive';
 
 describe('脑暴本地交付',()=>{
   it('提案排版保留整幅原图，比例接近或空间不足时让位给画面',()=>{
@@ -20,6 +20,28 @@ describe('脑暴本地交付',()=>{
     expect(pagePlan({width:200,height:132},2/3)).toBeUndefined();
     expect(pagePlan({width:8000,height:370},2/3)).toBeUndefined();
   });
+  it('跨轮交付按原始任务分开投放，单轮手选不污染另一轮',()=>{
+    const entries=[
+      {n:'01',piece:{title:'月光',idea:'手提月光'},round:{id:'first',number:1,target:'kv',brief:'中秋返乡的茶饮海报'}},
+      {n:'11',piece:{title:'清茶',idea:'茶饮'},round:{id:'next',number:2,target:'packaging',brief:'年轻人喝的瓶装饮料包装'}},
+    ] as Source[];
+    const auto=deliveryPlan(entries,[],{});
+    expect(auto[0].profile).toBe('festival');
+    expect(auto[1].profile).toBe('beverage');
+    expect(auto[0].selected.some(x=>['station','airport','bus','rail'].includes(x))).toBe(true);
+    expect(auto[1].selected).toContain('cooler');
+    expect(auto[1].available).not.toContain('metro');
+    const mixed=deliveryPlan(entries,[{width:900,height:900}],{
+      [auto[0].key]:{picks:['airport','gift']},
+      [auto[1].key]:{picks:['store','phone']},
+    });
+    expect(mixed.map(p=>p.selected)).toEqual([['airport'],['store']]);
+    expect(mixed[0].outputs).toHaveLength(2);
+    const lines=deliveryText(entries,mixed,'tone');
+    expect(lines).toContain('机场');expect(lines).toContain('便利店');
+    expect(lines).not.toContain('年轻人喝的');
+    expect(deliveryPlan(entries,[],{[auto[0].key]:{picks:[]}})[0].outputs).toHaveLength(0);
+  });
   it('只读同源脑暴原件',()=>{
     const url='/api/brainstorm/test-1/files/file-1';
     expect(localAsset(url)).toBe(url);
@@ -30,7 +52,7 @@ describe('脑暴本地交付',()=>{
   it('单张、十张与自定义精确尺寸，拦下空选、重复与过大规格',()=>{
     const custom={width:721,height:1281};
     expect(validate(1,[])).toBe('');
-    expect(validate(10,[...scenes,...presets.slice(0,3).map(([,width,height])=>({width,height})),custom])).toBe('');
+    expect(validate(10,[...scenes.slice(0,3),...presets.slice(0,3).map(([,width,height])=>({width,height})),custom])).toBe('');
     for(const width of [0,-2,1.25,8193,NaN,Infinity]){
       expect(validate(1,[{width,height:2}])).not.toBe('');
     }
@@ -47,7 +69,7 @@ describe('脑暴本地交付',()=>{
       round:{target:'kv',number:1,brief:'private-brief',seed:'private-seed',refs:[{id:'private-id'}]}
     })) as Source[];
     expect(duplicates(sources)).toEqual([['04','09']]);
-    const text=deliveryText(sources,scenes,'tone');
+    const text=deliveryText(sources,deliveryPlan(sources,[],{}),'tone');
     expect(text).toContain('半杯茶与半块月饼');
     expect(text).not.toContain('private-');
     const names=sources.flatMap(s=>filenames(s,scenes));

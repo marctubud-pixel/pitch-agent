@@ -1,7 +1,10 @@
 import { editorial } from './brainstormEditorial';
 import type { Entry, Finish, Output } from './brainstormArchive';
 
-export const sceneNames={metro:'通道灯箱',studio:'桌面展架',gift:'精装礼盒'};
+import { drawKvScene, kvSceneNames, type KvScene } from './kvScenes';
+import { drawPackScene, packSceneNames, type PackScene } from './packScenes';
+
+export const sceneNames={metro:'地铁灯箱',studio:'桌面展架',gift:'精装礼盒',...kvSceneNames,...packSceneNames};
 export type Scene=keyof typeof sceneNames;
 type Ctx=CanvasRenderingContext2D;
 type Paint=string|CanvasGradient;
@@ -236,6 +239,9 @@ export function renderDesign(canvas:HTMLCanvasElement,img:HTMLImageElement,out:O
   if(scene==='metro')return metroScene(g,img);
   if(scene==='gift')return giftScene(g,img);
   if(scene==='studio')return studioScene(g,img);
+  if(scene && Object.hasOwn(kvSceneNames,scene))return drawKvScene(g,img,scene as KvScene);
+  if(scene && Object.hasOwn(packSceneNames,scene))return drawPackScene(g,img,scene as PackScene);
+  if(scene)throw Error('当前版本不支持该样机，请重新选择。');
   if(finish==='proposal'&&entry){
     const treatment=editorial(g,img,out,entry);
     if(treatment)return treatment;

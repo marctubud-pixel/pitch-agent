@@ -42,3 +42,12 @@
   .bd-bottom .btn{padding-inline:10px}
 }
 @media(max-width:390px){.bd-options .bs-toggle{display:grid;grid-template-columns:1fr 1fr}.bd-sizes{grid-template-columns:1fr}.bd-bottom .btn{width:100%}}
+.bs .bd-scene-choice{border-top:var(--bd-line);margin-top:15px;padding-top:11px}
+.bs .bd-scene-choice select{width:auto;max-width:100%;min-height:30px;padding:4px 23px 4px 9px;font-size:13px}
+.bd-scene-choice .bs-muted{margin:6px 0 12px;line-height:1.55}
+.bd-scenelist{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 4px}
+.bd-scenelist label{display:flex;align-items:center;gap:5px;font-size:13px;min-height:26px;cursor:pointer}
+.bd-scenelist label:has(input:checked){font-weight:600}
+.bs .bd-scope{margin-top:10px;min-height:21px;font-size:12px;color:var(--mute,#686861)}
+.bs .bd-scope button.link-btn{font-size:12px;min-height:auto;padding:0}
+@media(max-width:490px){.bd-scenelist{grid-template-columns:repeat(2,minmax(0,1fr))}}

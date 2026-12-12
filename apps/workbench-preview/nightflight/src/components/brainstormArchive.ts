@@ -1,3 +1,4 @@
+import { recommendScenes,sceneProfiles } from '../../../../../shared/nightflight-scenes.mjs';
 import { strToU8, Zip, ZipPassThrough } from 'fflate';
 import { targets, type Piece, type Round } from './brainstormTypes';
 import { renderDesign, sceneNames, type Scene } from './brainstormCanvas';
@@ -15,6 +16,43 @@ export const presets = [
   ['3:4',1080,1440], ['4:5',1080,1350], ['2:3',1024,1536], ['3:2',1536,1024],
 ] as const;
 export const scenes = (Object.keys(sceneNames) as Scene[]).map(scene=>({scene,width:1800,height:1200}));
+export type Profile=keyof typeof sceneProfiles;
+export type SceneChoice={profile?:Profile;picks?:Scene[]};
+export type Choices=Record<string,SceneChoice>;
+export const profileOptions={kv:['launch','festival','brand'],packaging:['beverage','youth','present','retail']} as const;
+export { sceneProfiles };
+const renderable=(key:string):key is Scene=>Object.hasOwn(sceneNames,key);
+export function deliveryPlan(entries:Entry[],sizes:Output[],choices:Choices) {
+  // Round snapshots survive changes to the live brief. A classification
+  // override is scoped to this round and original subgroup only.
+  const common=sizes.filter(s=>!s.scene);
+  return entries.map(({round,piece,n})=>{
+    const target=round.target;
+    const terms={target,brief:round.brief,seed:round.seed,title:piece.title,idea:piece.idea};
+    const auto=recommendScenes(terms);
+    const key=[round.id,target,auto.profile].join('/');
+    const choice=choices[key];
+    const manual=choice?.profile && profileOptions[target].some(x=>x===choice.profile) ? choice.profile : undefined;
+    const picked=manual?recommendScenes({...terms,profile:manual}):auto;
+    const available=picked.available.filter(renderable);
+    const recommended=picked.recommended.filter(renderable).filter(x=>available.includes(x));
+    const selected=(choice?.picks ?? recommended).filter(x=>available.includes(x));
+    const outputs:Output[]=[...common,...selected.map(scene=>({scene,width:1800,height:1200}))];
+    return {n,key,profile:picked.profile,label:picked.label,autoLabel:auto.label,reason:picked.reason,available,recommended,selected,outputs};
+  });
+}
+export type DeliveryPlan=ReturnType<typeof deliveryPlan>;
+export function planError(plan:DeliveryPlan) {
+  const issue=validate(plan.length,[]);
+  if(issue)return issue;
+  let pixels=0;
+  for(const item of plan){
+    const error=validate(1,item.outputs);
+    if(error)return item.n+'　'+error;
+    for(const o of item.outputs)pixels+=o.width*o.height;
+  }
+  return pixels>300_000_000?'总像素过多，请减少作品或规格后分批导出。':'';
+}
 const MB=1024*1024;
 export const zipLimit=240*MB;
 export const sourceLimit=96*MB;
@@ -84,12 +122,13 @@ export function filenames(source:Pick<Source,'n'|'ext'>,outputs:Output[]) {
   return [prefix+'原图.'+source.ext,...outputs.map(item=>prefix+(item.scene?'样机-'+sceneNames[item.scene]:'尺寸')+'-'+dimensions(item)+'.png')];
 }
 const stripControls=(value:string)=>value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g,' ').trim();
-export function deliveryText(sources:Source[],outputs:Output[],finish:Finish) {
+export function deliveryText(sources:Source[],plan:DeliveryPlan,finish:Finish) {
   const warnings=duplicates(sources).map(g=>'重复原图　'+g.join(' / '));
-  const method=outputs.some(o=>!o.scene)?'尺寸适配　'+finishes[finish]+(finish==='cover'?'，边缘内容可能被裁去。':finish==='proposal'?'，保留完整画面。版面有限时只排标题或改用纸白留边，详见清单。':'，完整保留画面。'):'';
-  return ['夜航　创意说明','',disclaimer,method,...warnings,'',...sources.flatMap(s=>[
+  const method=plan.some(item=>item.outputs.some(o=>!o.scene))?'尺寸适配　'+finishes[finish]+(finish==='cover'?'，边缘内容可能被裁去。':finish==='proposal'?'，保留完整画面。版面有限时只排标题或改用纸白留边，详见清单。':'，完整保留画面。'):'';
+  return ['夜航　创意说明','',disclaimer,method,...warnings,'',...sources.flatMap((s,i)=>[
     s.n+'　'+stripControls(s.piece.title),'第 '+s.round.number+' 轮　'+targets[s.round.target]+'　原图 '+dimensions(s),
-    stripControls(s.piece.idea),''
+    stripControls(s.piece.idea),
+    ...(plan[i].selected.length?['样机　'+plan[i].label+'　'+plan[i].selected.map(k=>sceneNames[k]).join('、')]:[]),''
   ])].join('\r\n');
 }
 export function zipWriter(){
@@ -118,14 +157,16 @@ export function zipWriter(){
   };
 }
 
-export async function buildDelivery(sources:Source[],outputs:Output[],finish:Finish,signal:AbortSignal,progress:(n:number)=>void){
-  const problem=validate(sources.length,outputs);
+export async function buildDelivery(sources:Source[],sizes:Output[],finish:Finish,signal:AbortSignal,progress:(n:number)=>void,choices:Choices={}){
+  const plan=deliveryPlan(sources,sizes,choices);
+  const problem=planError(plan);
   if(problem)throw Error(problem);
   const zip=zipWriter(),files=[];
   let completed=0;
   const canvas=document.createElement('canvas');
   try{
-    for(const s of sources){
+    for(const [index,s] of sources.entries()){
+      const {outputs}=plan[index];
       const [original,...paths]=filenames(s,outputs);
       signal.throwIfAborted();
       zip.add(original,new Uint8Array(await s.blob.arrayBuffer()));
@@ -147,8 +188,8 @@ export async function buildDelivery(sources:Source[],outputs:Output[],finish:Fin
       });
     }
     signal.throwIfAborted();
-    zip.add('创意说明.txt',strToU8('\ufeff'+deliveryText(sources,outputs,finish)));
-    zip.add('manifest.json',strToU8(JSON.stringify({version:1,notes:disclaimer,duplicates:duplicates(sources),files},null,2)));
+    zip.add('创意说明.txt',strToU8('\ufeff'+deliveryText(sources,plan,finish)));
+    zip.add('manifest.json',strToU8(JSON.stringify({version:2,scenes:plan.map(({n,profile,selected})=>({number:n,profile,selected})),notes:disclaimer,duplicates:duplicates(sources),files},null,2)));
     return zip.finish();
   }finally{canvas.width=canvas.height=1}
 }
