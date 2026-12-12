@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { Sparkles } from 'lucide-react';
+import { Icon } from './Icon';
 import { api, encodeFile } from '../live';
 import { B, maxRefs, message, type Session, type Catalog, type Draft, type Reference } from './brainstormTypes';
 import { BrainstormDialog } from './BrainstormDialog';
@@ -28,7 +30,7 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
   const current = detail && (selected(detail) || detail);
   const shown = tab==='catalog' ? catalog.items : tab==='ai' ? picks : refs;
   const full = refs.length>=maxRefs;
-  const canFind = !!(brief.trim()||seed.trim()||files.length||session?.uploads.length)&&!inputIssue;
+  const canFind = !!brief.trim()&&!inputIssue;
   const targetName=target==='kv'?'主视觉':'包装设计';
   const jump = (n:number) => { page(n); panel.current?.scrollTo(0,0) };
   const keywords = (x:string) => { Q(x);page(0) };
@@ -89,7 +91,7 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
         exclude:Array.from(new Set([...refs,...picks].map(x=>x.id)))
       },signal);
       if(signal.aborted)return;
-      recommend(response.items);setQuery(breadths[breadth]+' · '+(seed||brief||'上传资料').slice(0,55));
+      recommend(response.items);setQuery(breadths[breadth]+' · 仅选中的图会用于本轮');
     } catch(e) { if(!signal.aborted)failAI(message(e)) }
     finally {
       if(requestRef.current===request){
@@ -106,14 +108,16 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
   const pending = picks.filter(p=>!selected(p)).slice(0,maxRefs-refs.length);
   if(!tab)return null;
   return <>
-    <BrainstormDialog kind="bs-library" title="从图库找参考" close={close}>
+    <BrainstormDialog kind="bs-library" title="找参考" close={close}>
     <section className="bs-panel" ref={panel}>
-    <div className="bs-tablist bs-tabs">{(Object.keys(tabs) as (keyof typeof tabs)[]).map(k=>
-      <button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{tabs[k]}{k==='refs'&&' '+refs.length}</button>)}</div>
-    <p className="bs-library-hint">{tab==='catalog'
-      ?target==='kv'?'全库可选。试试把包装图案用在海报上。':'全库可选。试试把海报配色用在包装上。'
-      :tab==='ai'?'为'+targetName+'推荐，只使用你选中的图。'
-      :'点图编辑借鉴点，锁定可跨轮沿用。'}</p>
+    <div className="bs-tablist bs-tabs" role="group" aria-label="找参考">
+      {(Object.keys(tabs) as Tab[]).map(k=>
+        <button key={k} aria-pressed={tab===k} onClick={()=>setTab(k)}>
+          {k==='catalog'?<Icon name="image"/>:k==='ai'?<Sparkles size={16} aria-hidden="true"/>:null}
+          {tabs[k]}{k==='refs'&&' '+refs.length}
+        </button>)}
+    </div>
+    {tab==='refs'&&refs.length>0&&<p className="bs-library-hint">点图编辑借鉴点，锁定可跨轮沿用。</p>}
     {tab==='catalog'&&<div className="bs-search bs-row">
       <input type="search" aria-label="检索图库" value={q} placeholder="搜索关键词、画面或手法" onChange={e=>keywords(e.target.value)}/>
       <select aria-label="行业" value={industry} onChange={e=>{I(e.target.value);page(0)}}>
@@ -123,7 +127,12 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
       <small>{catalog.total.toLocaleString('zh')} 张</small>
       {(q||industry||technique)&&<button onClick={()=>{keywords('');I('');T('')}}>重置</button>}
     </div>}
-    {tab==='ai'&&<>
+    {tab==='ai'&&canFind&&<>
+      <div className="bs-ai-source">
+        <strong>按你的{targetName}需求找图</strong>
+        <p>{brief}</p>
+        {!!seed.trim()&&<p>方向 · {seed}</p>}
+      </div>
       <div className="bs-line bs-tools"><div className="bs-toggle">{(Object.keys(breadths) as (keyof typeof breadths)[]).map(k=>
         <button key={k} disabled={!!finding} aria-pressed={k===breadth} onClick={()=>widen(k)}>{breadths[k]}</button>)}</div>
         <button className="btn btn-dark bs-primary" disabled={busy||!!finding||!canFind} onClick={()=>ask(true)}>{finding?'正在为'+targetName+'找图…':picks.length?targetName+' · 换一批':'为'+targetName+'找图'}</button>
@@ -140,16 +149,19 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
       {tab==='catalog'?(q.trim()||industry||technique
         ?'没有匹配的图片，试试减少筛选条件。'
         :<>本机图库暂无可预览的图片。<br/><button className="bs-outline" onClick={()=>reload(v=>v+1)}>重新读取</button></>)
-      :tab==='refs'?<>还没有选图。选一张图就能开始脑暴。<br/>
+      :tab==='refs'?<>还没有选图。参考图可以留空。<br/>
         <button className="bs-outline" onClick={()=>setTab('catalog')}>去图库挑图</button></>
       :finding?'正在寻找合适的参考…'
-      :!canFind?<><p>{inputIssue||'先写一句想法或上传文件。'}</p>
-          <p>{refs.length?'已选的图片可以直接用于生成。':'也可以直接从图库选图。'}</p>
+      :!canFind?<><p>{inputIssue||'先写一句想法，或上传文字简报。'}</p>
+          <p>AI 会根据简报推荐图片。</p>
           <div className="bs-row bs-pages">
-            <button className="bs-outline" onClick={close}>返回填写</button>
+            <button className="bs-outline" onClick={()=>{
+              close();
+              requestAnimationFrame(()=>document.getElementById('bs-brief-text')?.focus());
+            }}>返回填写</button>
             <button className="bs-outline" onClick={()=>setTab('catalog')}>自己去挑图</button>
           </div></>
-      :query?'没有匹配，试试换个范围。':'选好范围后，点击「为'+targetName+'找图」。'}
+      :query?'没有匹配，试试换个范围。':'AI 会查看候选图，你来决定用哪几张。'}
     </div>:<div className="bs-refgrid">{shown.map(r=>{
       const v=selected(r)||r;
       return <figure key={r.id} className="bs-ref" data-id={r.id}>
@@ -173,7 +185,7 @@ export default function BrainstormReferences({ inputVersion, draft, change, busy
     </div>
     </BrainstormDialog>
     {confirm&&<BrainstormDialog title={'为'+targetName+'找图'} close={()=>ask(false)}>
-      <div className="bs-pad">将根据想法、简报和上传的文件，为{targetName}寻找{breadths[breadth]}参考。推荐会调用模型，可能产生费用。
+      <div className="bs-pad">将把简报、上传的图片和图库候选图交给模型，为{targetName}寻找{breadths[breadth]}参考。可能产生费用。
         <div className="bs-actions"><button onClick={()=>ask(false)}>取消</button><button className="btn btn-dark bs-primary" onClick={discover}>确认找图</button></div>
       </div></BrainstormDialog>}
     {current&&<BrainstormDialog kind="bs-wide" title="查看参考" close={()=>open(undefined)}>

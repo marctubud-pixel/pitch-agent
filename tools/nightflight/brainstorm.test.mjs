@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createNightflight } from './service.mjs';
+import { pythonBinary } from './runtime-dependencies.mjs';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC','base64');
 const items = [1,2,3].map(i => ({id:'gallery'+i, title:'参考'+i, take:'借构图', avoid:'避开标志'}));
@@ -96,11 +99,86 @@ test('local origin, gallery, supported inputs and AI selection stay scoped to th
   assert.equal(plans.length+draws.length,0);
 });
 
+test('brief preview reads only documents in order, with no session, saved files or model calls', async t => {
+  let recommendations = 0;
+  const {request,root,plans,draws} = setup(t,{async recommend() { recommendations++; return items; }});
+  const path = base+'/brief';
+  const doc = upload('原始简报.txt','  '+brief+'\n');
+  const uploads = [doc,upload('说明.MD','## 秋天')];
+  await request(path,{uploads},403,'https://other.invalid');
+  await request(path,undefined,405);
+  assert.deepEqual(await request(path,{uploads}),{brief:'原始简报.txt\n茶礼盒\n\n说明.MD\n## 秋天'});
+  for (const invalid of [[],[null],[doc,doc],[upload('../a.txt',brief)],[upload('照片.png',png)],
+    [doc,upload('图.webp',png)],[upload('假文档.txt',png)],[upload('空白.md',' \n\t ')],
+    [upload('空白.txt','\u200b')],[upload('过长.txt','文'.repeat(150000))]]) {
+    await request(path,{uploads:invalid},400);
+  }
+  assert.deepEqual((await request()).sessions,[]);
+  assert.deepEqual(readdirSync(join(root,'brainstorm')),[]);
+  assert.equal(plans.length+draws.length+recommendations,0);
+});
+
+test('Office preview and legacy intake do not count part names or image statistics as a brief', async t => {
+  const {request,create,settled,plans} = setup(t);
+  const {zipSync,strToU8} = createRequire(new URL('../../apps/workbench-preview/package.json',import.meta.url))('fflate');
+  const office = (name,part,body) => upload(name,zipSync({
+    [part]:strToU8('<x:root xmlns:x="urn:test"><x:pic/><x:p><x:t>'+body+'</x:t></x:p></x:root>'),
+  }));
+  for (const [name,part] of [['文档.docx','word/document.xml'],['提案.PPTX','ppt/slides/slide1.xml']]) {
+    const uploads = [office(name,part,'   ')];
+    assert.match((await request(base+'/brief',{uploads},400)).error,/正文/);
+    await request(base,{uploads},400);
+    assert.deepEqual(await request(base+'/brief',{uploads:[office(name,part,brief)]}),{brief:name+'\n'+brief});
+  }
+  const url = await create({uploads:[office('简报.docx','word/document.xml',brief)]});
+  await request(url,{action:'start',mode:'free'});
+  await settled(url);
+  assert.equal(plans[0].brief,'简报.docx\n'+brief);
+});
+
+test('PDF preview returns the real page text and rejects blank pages alone',
+  {skip:process.env.NIGHTFLIGHT_TEST_PDF!=='1' && 'requires a local PDF runtime and owned-child RSS monitoring'}, async t => {
+    const {request} = setup(t);
+    const mixed = readFileSync(new URL('../workbench/fixtures/intake/mixed.pdf',import.meta.url));
+    const {brief:text} = await request(base+'/brief',{uploads:[upload('资料.pdf',mixed)]});
+    assert.equal(text,'资料.pdf\nPackaging\nExplore blue packaging\nAge 25\nLight style');
+    const blank = execFileSync(await pythonBinary(),['-I','-B','-c',
+      'import io,sys,pypdf; w=pypdf.PdfWriter(); w.add_blank_page(100,100); out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())']);
+    await request(base+'/brief',{uploads:[upload('空页.pdf',blank)]},400);
+  });
+
+test('pictures and supplemental direction can be saved but cannot start or recommend without brief text', async t => {
+  const picks = [];
+  const {request,create,settled,plans,draws,brainstormCatalog} = setup(t,{async recommend(x) { picks.push(x); return items; }});
+  const uploads = [upload('供图.png',png)];
+  const url = await create({seed,uploads});
+  const {session} = await request(url,{action:'save',refs:[items[0]]});
+  assert.equal(session.uploads.length,1);
+  assert.equal(session.refs.length,1);
+  const lookup = brainstormCatalog.read;
+  let reads = 0;
+  brainstormCatalog.read = id => { reads++; return lookup(id); };
+  for (const empty of ['', ' \t\n ', '\u200b']) {
+    const refused = await request(url,{action:'start',mode:'free',brief:empty,refs:[items[1]]},400);
+    assert.match(refused.error,/想法或简报/);
+    await request(base+'/recommend',{brief:empty,seed,uploads},400);
+  }
+  assert.equal((await request(url)).session.rounds.length,0);
+  assert.equal(plans.length+draws.length+picks.length+reads,0);
+  await request(base+'/recommend',{uploads:[upload('简报.txt',brief)]});
+  assert.equal(picks[0].brief,'简报.txt\n'+brief);
+  await request(url,{action:'start',mode:'free',brief});
+  await settled(url);
+  assert.equal(plans[0].uploads.length,1);
+  assert.equal(plans[0].refs.length,1);
+});
+
 test('favorites are not parents, one-shot and locked references are distinct, free has no history', async t => {
   const {request,create,plans,draws,settled,close,reopen,brainstormCatalog} = setup(t);
   const url = await create({});
   const refs = [items[0],{...items[1],locked:true,take:'只借光影',title:'spoof'}];
-  await request(url,{action:'start',mode:'free',refs});
+  await request(url,{action:'start',mode:'free',refs},400);
+  await request(url,{action:'start',mode:'free',brief,refs});
   const first = await settled(url);
   assert.equal(first.rounds[0].images.length,10);
   assert.equal(first.refs.length,1);
@@ -111,11 +189,12 @@ test('favorites are not parents, one-shot and locked references are distinct, fr
   for (const id of parents) await request(url,{action:'favorite',id,selected:true});
   close(); reopen();
   brainstormCatalog.read = async() => null;
-  await request(url,{action:'start',mode:'free',parentIds:parents});
+  await request(url,{action:'start',mode:'free',brief:'',parentIds:parents});
   const second = await settled(url);
   assert.deepEqual(second.favorites,parents);
   assert.deepEqual(second.rounds[1].parentIds,[]);
   assert.deepEqual(plans[1].parents,[]);
+  assert.equal(plans[1].brief,'');
   assert.equal(plans[1].refs.length,1);
   assert.deepEqual(await request(first.refs[0].url),png);
   assert.deepEqual(await request(first.rounds[0].images[3].url),png);
@@ -180,7 +259,7 @@ test('stop, interrupted reopen and late results cannot trigger or overwrite anot
     if (++count===2) { drawing.resolve(); await gate.promise; }
     return png;
   }});
-  const url = await create();
+  const url = await create({brief,uploads:[upload('原图.png',png)]});
   const start = {action:'start',mode:'free'};
   await request(url,start);
   await drawing.promise;
@@ -195,11 +274,14 @@ test('stop, interrupted reopen and late results cannot trigger or overwrite anot
   assert.deepEqual(stopped.favorites,[id]);
   close();
   const db = new DatabaseSync(join(root,'nightflight.sqlite'));
+  // Sessions from before the text requirement could begin with an image alone.
+  s.brief = s.rounds[0].brief = '';
   db.prepare('UPDATE brainstorm_sessions SET state=?').run(JSON.stringify(s));
   db.close();
   reopen();
   const [r] = (await settled(url)).rounds;
   assert.equal(r.status,'stopped');
+  assert.equal(r.brief,'');
   assert.equal(count,2);
   await request(url,{action:'retry',roundId:r.id});
   assert.equal((await settled(url)).rounds[0].status,'done');

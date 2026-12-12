@@ -11,6 +11,8 @@ const origin = ({brief, seed, target}) => ({brief, seed, target});
 const files = s => s.rounds.flatMap(r => r.images);
 const done = s => files(s).filter(i => i.status === 'done');
 const refView = item => ({ ...item, url: base + '/catalog/' + encodeURIComponent(item.id) });
+const hasText = text => /[^\s\p{Cc}\p{Cf}]/u.test(text);
+const briefRequired = '请先填写想法或简报，或上传含有正文的简报文件。';
 const label = s => (s.seed || s.brief || s.uploads[0]?.name || s.refs[0]?.title || '未命名脑暴')
   .replace(/\s+/g, ' ').slice(0, 36);
 function imageType(bytes) {
@@ -96,6 +98,17 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
     try { return await fn(dir); }
     finally { rmSync(dir, {recursive:true, force:true}); }
   }
+  function documentText({name,text}) {
+    // readInputs annotates Office parts and PDF pages for proposal review.
+    // Require actual content before adding the filename to the editable brief.
+    if (/\.(docx|pptx)$/i.test(name)) {
+      text = text.replace(/^(?:word\/document\.xml|ppt\/slides\/slide\d+\.xml) ，图片对象 \d+\r?$/gm,'');
+    } else if (/\.pdf$/i.test(name)) {
+      text = text.replace(/^第\d+页 (?:此页未提取到文字(?=\r?$))?/gm,'');
+    }
+    check(hasText(text), '「'+name+'」未提取到可阅读的正文，请上传含有文字的简报或直接填写想法。');
+    return name + '\n' + text.trim();
+  }
   async function intake(input, signal) {
     const s = inputs(input);
     const uploads = parseAttachments(input.uploads ?? [], [], 'brainstorm');
@@ -106,13 +119,14 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
     if (docs.length) {
       const texts = await temporary(async dir => {
         const attachments = docs.map(({name,bytes}) => {
+          check(!imageType(bytes), '图片请作为参考图上传。');
           writeFileSync(join(dir,name), bytes, {flag:'wx', mode:0o600});
           return { name };
         });
         try { return (await readInputs(dir, {attachments}, 'brief', signal)).texts; }
         catch (err) { check(false, message(err)); }
       });
-      s.brief = field([s.brief,...texts.map(t => t.name + '\n' + t.text)].filter(Boolean).join('\n\n'),150000);
+      s.brief = field([s.brief,...texts.map(documentText)].filter(Boolean).join('\n\n'),150000);
     }
     signal.throwIfAborted();
     return {s,pictures};
@@ -146,6 +160,7 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
   }
   async function recommend(input, signal) {
     const {s,pictures} = await intake(input,signal);
+    check(hasText(s.brief),briefRequired);
     const current = input.sessionId && load(field(input.sessionId,100));
     const options = {...s, breadth:input.breadth ?? 'close', exclude:ids(input.exclude ?? [], 500)};
     check(['close','adjacent','cross','random'].includes(options.breadth), '请选择发散范围');
@@ -291,6 +306,7 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
     }
     check(['save','start'].includes(input.action), '未知脑暴操作');
     const draft = inputs({...origin(s), ...input});
+    if (input.action === 'start' && !s.rounds.length) check(hasText(draft.brief),briefRequired);
     const refs = await references(s,input.refs ?? s.refs,signal);
     signal.throwIfAborted();
     if (input.action === 'save') {
@@ -329,6 +345,14 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
       if (!id) {
         if (read) return send(200,{sessions:list.all()});
         return send(201,{session:await create(input,controller.signal)});
+      }
+      if (id === 'brief' && !operation) {
+        check(!read, '请提交简报文件', 405);
+        check(Array.isArray(input.uploads) && input.uploads.length && input.uploads.every(f =>
+          typeof f?.name === 'string' && /\.(txt|md|pdf|docx|pptx)$/i.test(f.name)),
+          '请选择 TXT、MD、PDF、DOCX 或 PPTX 简报文件。');
+        const {s} = await intake({uploads:input.uploads},controller.signal);
+        return send(200,{brief:s.brief});
       }
       if (id === 'catalog' && read) {
         if (!operation) {

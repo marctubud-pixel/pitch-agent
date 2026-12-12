@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, encodeFile } from '../live';
 import { Logo } from './TopBar';
 import { LogBar } from './LogBar';
-import { Box, Sparkles } from 'lucide-react';
+import { Box } from 'lucide-react';
 import { Icon } from './Icon';
 import { B, code, maxParents, message, modes, note, refPayload, targets, where,
   type Draft, type Mode, type Piece, type Reply, type Round, type Session, type Summary, type Target } from './brainstormTypes';
@@ -16,7 +16,8 @@ interface Props {
   onBack:()=>void; onAdopt:(brief:string,files:File[],target:Target)=>void;
 }
 const blank:Draft={ brief:'',seed:'',target:'kv',refs:[] };
-const accept='.png,.jpg,.jpeg,.webp,.txt,.md,.pdf,.docx,.pptx';
+const pictures='.png,.jpg,.jpeg,.webp', documents='.txt,.md,.pdf,.docx,.pptx';
+const accept=pictures+','+documents;
 const imageFile=(file:File)=>/\.(png|jpe?g|webp)$/i.test(file.name);
 const hints:Record<Mode,string>={
   free:'从本轮材料出发，探索 10 个新方向。',
@@ -26,12 +27,39 @@ const hints:Record<Mode,string>={
 };
 const issue=(files:File[])=>{
   const images=files.filter(imageFile);
+  if(files.length>32)return '最多上传 32 个文件。';
   if(files.some(f=>!accept.split(',').some(ext=>f.name.toLowerCase().endsWith(ext))))return '请移除不支持的文件。支持图片、PDF、DOCX、PPTX、TXT 和 MD。';
   if(images.length>4||images.some(f=>f.size>8*1024*1024))return '最多 4 张图片，每张不超过 8 MB。';
   if(files.reduce((n,f)=>n+f.size,0)>28*1024*1024)return '全部文件合计不超过 28 MB。';
   if(files.some(f=>!f.size))return '请移除空文件。';
   return '';
 };
+// Bind a local extraction to the exact file selection. Removing or replacing
+// a document must invalidate its text immediately, even while a read is pending.
+function useBriefFiles(files:File[], invalid:string){
+  const docs=useMemo(()=>files.filter(f=>!imageFile(f)),[files]);
+  const [result,setResult]=useState<{docs:File[];text:string;error:string}>();
+  useEffect(()=>{
+    if(!docs.length||invalid)return;
+    const controller=new AbortController();
+    const {signal}=controller;
+    async function read(){
+      try{
+        const uploads=await Promise.all(docs.map(encodeFile));
+        if(signal.aborted)return;
+        const {brief}=await api<{brief:string}>(B+'/brief',{uploads},signal);
+        if(!brief?.trim())throw Error('简报中没有可读文字，请换一份文件。');
+        if(!signal.aborted)setResult({docs,text:brief,error:''});
+      }catch(e){
+        if(!signal.aborted)setResult({docs,text:'',error:message(e)});
+      }
+    }
+    void read();
+    return ()=>controller.abort();
+  },[docs,invalid]);
+  const current=result?.docs===docs?result:undefined;
+  return {text:current?.text||'',error:current?.error||'',pending:!!docs.length&&!invalid&&!current};
+}
 function Upload({ file,remove }:{file:File;remove:()=>void}) {
   const [url,setURL]=useState('');
   useEffect(()=>{
@@ -116,16 +144,24 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   const ids=mode==='free'?[]:selected;
   const missing=mode==='mix'&&ids.length<2?'至少勾选两张，才能融合。':mode==='deepen'&&ids.length!==1?'深化需要且只用一张母图。':
     mode==='extend'&&!ids.length?'请先勾选要延伸的作品。':'';
-  const inputIssue=issue(files);
-  const empty=!(draft.brief.trim()||draft.seed.trim()||files.length||s?.uploads.length||draft.refs.length||ids.length);
+  const fileIssue=issue(files);
+  const parsed=useBriefFiles(files,fileIssue);
+  const images=files.filter(imageFile);
+  const typed=/[^\s\p{Cc}\p{Cf}]/u.test(draft.brief)?draft.brief.trim():'';
+  const brief=[typed,parsed.text].filter(Boolean).join('\n\n');
+  const prepared={...draft,brief};
+  const inputIssue=fileIssue||parsed.error||(brief.length>150000?'简报合计超过 15 万字，请缩短文字或移除部分文档。':'');
+  const firstRound=rounds.length===0;
+  const needBrief=firstRound&&!brief;
+  const readIssue=parsed.pending?'正在读取简报…':inputIssue;
+  const empty=!(typed||draft.seed.trim()||files.length||s?.uploads.length||draft.refs.length||ids.length);
   const materials=[
-    draft.brief.trim()&&'文字', draft.seed.trim()&&'创意方向',
-    !!files.length&&files.length+' 个文件', !!s?.uploads.length&&s.uploads.length+' 张上传图',
-    !!draft.refs.length&&draft.refs.length+' 张图库参考', !!ids.length&&ids.length+' 张母图',
+    typed&&'想法', parsed.text&&'文字简报', draft.seed.trim()&&'创意方向',
+    !!images.length&&images.length+' 张上传图', !!s?.uploads.length&&s.uploads.length+' 张上传图',
+    !!draft.refs.length&&draft.refs.length+' 张参考图', !!ids.length&&ids.length+' 张母图',
   ].filter(Boolean).join('、');
-  const summary=empty
-    ? s?'写下想法，或从图库选图。':'就绪。文字、文件或图片，任选一种。'
-    :'本轮使用'+materials+'。';
+  const summary=needBrief?'写一句想法，或上传文字简报。':
+    empty?'请提供本轮创意起点。':'本轮 · '+materials;
   const freeze=busy||!!active||!!finding;
   const header=()=>root.current?.scrollTo(0,0);
   function edit(v:Partial<Draft>){
@@ -134,9 +170,13 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
     if(!v.refs)changeInput(n=>n+1);
     setDraft(d=>({...d,...v}));mark(true);fail('');say('');
   }
+  function choose(types:string){
+    if(picker.current){picker.current.accept=types;picker.current.click()}
+  }
   function attach(items:FileList|null){
-    if(!items?.length||s||freeze)return;
+    if(!items?.length||freeze)return;
     const added=Array.from(items);
+    if(s&&added.some(imageFile)){fail('保存后上传图片已固定。请使用「找参考」或新建会话。');return}
     setFiles(prev=>[...prev,...added]);
     edit({});
   }
@@ -146,7 +186,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
     else if(mode==='free'||(mode==='deepen'&&v.length!==1)||(mode==='mix'&&v.length===1))setMode('extend');
   }
   function load(session?:Session) {
-    setTab(undefined);setDirectionOpen(!!session?.seed);
+    setTab(undefined);drag(false);setDirectionOpen(!!session?.seed);
     setSession(session);nextVersion(v=>v+1);
     setDraft(session?{brief:session.brief,seed:session.seed,target:session.target,refs:session.refs}:blank);
     setFiles([]);select([]);list(undefined);mark(false);say('');fail('');warn('');
@@ -175,13 +215,13 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
     finally{ wait(false) }
   }
   function save(start=false) {
-    if(freeze)return;
+    if(freeze||readIssue||(start&&!canStart))return;
     void task(async()=>{
-      const payload={...draft,refs:draft.refs.map(refPayload)};
+      const payload={...prepared,refs:draft.refs.map(refPayload)};
       let current=s;
       if(!current) {
-        const uploads=await Promise.all(files.map(encodeFile));
-        current=(await api<Reply>(B,{brief:draft.brief,seed:draft.seed,target:draft.target,uploads})).session;
+        const uploads=await Promise.all(images.map(encodeFile));
+        current=(await api<Reply>(B,{brief,seed:draft.seed,target:draft.target,uploads})).session;
         payload.brief=current.brief;
         setSession(current);setFiles([]);setDraft(d=>({...d,brief:payload.brief}));
       }
@@ -196,7 +236,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
         const request=start?{action:'start',...payload,mode,parentIds:ids}:{action:'save',...payload};
         current=(await api<Reply>(where(current.id),request)).session;
       }
-      setSession(current);mark(false);setDraft({brief:current.brief,seed:current.seed,target:current.target,refs:current.refs});
+      setSession(current);setFiles([]);mark(false);setDraft({brief:current.brief,seed:current.seed,target:current.target,refs:current.refs});
       if(start){compose(false);select([]);header()}
       else say('已保存到会话历史')
     });
@@ -237,11 +277,14 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
       }
     }
   }
+  const renderUpload=(file:File,index:number)=><Upload key={index} file={file} remove={()=>{
+    setFiles(files.filter((_,i)=>i!==index));edit({});
+  }}/>;
   const openSetup=()=>{compose(true);header()};
   const showGallery=()=>{compose(false);header()};
   const showDirection=hasDirection||!empty||rounds.length>0;
-  const canStart=!freeze&&!empty&&!missing&&!inputIssue;
-  const status=finding?'正在找参考…':busy?'正在处理…':inputIssue?'请检查附件。':missing||summary;
+  const canStart=!freeze&&!needBrief&&!empty&&!missing&&!readIssue;
+  const status=finding?'正在找参考…':busy?'正在处理…':readIssue||missing||summary;
   return <div className="bs" ref={root}><div className="bs-frame" data-round={rounds.length||undefined}>
     {setup&&<LogBar events={[]} expanded={false} onToggle={()=>{}} mode={null} live={false} idleText={status}/>}
     <header className="topbar">
@@ -285,52 +328,64 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
               </button>)}</div>}
             {missing&&<p className="bs-warning">{missing} <button onClick={showGallery}>去选作品 →</button></p>}
           </section>}
-          <div className="bs-composer" data-dropping={dropping||undefined}>
-            <span className="sr-only" id="bs-help" role="status">{status}</span>
-            <textarea className="entry-input" rows={rounds.length?3:5} aria-label="想法或简报"
-              aria-describedby="bs-help" maxLength={150000} value={draft.brief} onChange={e=>edit({brief:e.target.value})}
-              onDragOver={e=>{
-                if(!e.dataTransfer.types.includes('Files'))return;
-                e.preventDefault();e.dataTransfer.dropEffect=s?'none':'copy';
-                if(!s)drag(true);
-              }}
-              onDragLeave={()=>drag(false)}
-              onDrop={e=>{
-                if(!e.dataTransfer.types.includes('Files'))return;
-                e.preventDefault();drag(false);attach(e.dataTransfer.files);
-              }}
-              onKeyDown={e=>{
-                if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&!e.nativeEvent.isComposing){
-                  e.preventDefault();
-                  if(canStart)ask({kind:'start'});
-                }
-              }}
-              placeholder={draft.target==='kv'?'写下想法或简报。比如，让海报里的月亮变成一杯茶。':
-                '写下想法或简报。比如，打开茶礼盒，月亮就升起来。'}/>
-            {dropping&&<div className="bs-drop"><Icon name="upload" size={24}/>松开添加文件</div>}
-          </div>
-          <div className="entry-tools">
-            {!s&&<>
+          <div className="bs-brief">
+            <div className="bs-line bs-label-row">
+              <label htmlFor="bs-brief-text">想法或简报
+                {firstRound&&<span className="bs-required">必填</span>}
+              </label>
               <input type="file" ref={picker} hidden multiple accept={accept}
                 onChange={e=>{attach(e.target.files);e.target.value=''}}/>
-              <button className="btn" title="上传图片或简报，也可直接拖入输入框" onClick={()=>picker.current?.click()}>
-                <Icon name="upload"/>上传文件
-              </button>
-            </>}
-            <button className="btn" onClick={()=>setTab('catalog')}><Icon name="image"/>图库选图</button>
-            <button className="btn" onClick={()=>setTab('ai')}>
-              <Sparkles size={16} strokeWidth={1.6} aria-hidden="true"/>AI 找参考
+              <button className="link-btn bs-import" title="TXT、MD、PDF、DOCX 或 PPTX，需包含文字"
+                onClick={()=>choose(documents)}><Icon name="upload"/>上传简报</button>
+            </div>
+            <div className="bs-composer" data-dropping={dropping||undefined}>
+              <span className="sr-only" id="bs-help" role="status">{status}</span>
+              <textarea id="bs-brief-text" className="entry-input" rows={firstRound?4:3} aria-label="想法或简报"
+                aria-required={firstRound&&!parsed.text}
+                aria-describedby="bs-help" maxLength={150000} value={draft.brief} onChange={e=>edit({brief:e.target.value})}
+                onDragOver={e=>{
+                  if(!e.dataTransfer.types.includes('Files'))return;
+                  e.preventDefault();e.dataTransfer.dropEffect='copy';
+                  drag(true);
+                }}
+                onDragLeave={()=>drag(false)}
+                onDrop={e=>{
+                  if(!e.dataTransfer.types.includes('Files'))return;
+                  e.preventDefault();drag(false);attach(e.dataTransfer.files);
+                }}
+                onKeyDown={e=>{
+                  if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&!e.nativeEvent.isComposing){
+                    e.preventDefault();
+                    if(canStart)ask({kind:'start'});
+                  }
+                }}
+                placeholder={parsed.text?'简报已读取，可以在这里补充想法。':draft.target==='kv'?
+                  '例如，让中秋海报里的月亮变成一杯茶。':'例如，打开茶礼盒，月亮就升起来。'}/>
+              {dropping&&<div className="bs-drop"><Icon name="upload" size={24}/>松开添加文件</div>}
+            </div>
+            {files.map((f,i)=>!imageFile(f)&&renderUpload(f,i))}
+            {parsed.pending&&<small role="status">正在读取简报…</small>}
+            {parsed.text&&!inputIssue&&<small role="status">简报已读取。</small>}
+            {inputIssue&&<p className="bs-warning" role="alert">{inputIssue}</p>}
+            {needBrief&&!empty&&!readIssue&&<p className="bs-missing">还需填写想法或上传文字简报。</p>}
+          </div>
+          <div className="entry-tools bs-extras" role="group" aria-label="补充素材，选填">
+            <span className="bs-optional">选填</span>
+            {!s&&<button className="btn" title="PNG、JPEG 或 WebP，也可直接拖入输入框" onClick={()=>choose(pictures)}>
+              <Icon name="upload"/>上传图片
+            </button>}
+            <button className="btn" aria-haspopup="dialog" onClick={()=>setTab('catalog')}>
+              <Icon name="image"/>找参考
             </button>
             <button className="link-btn" data-reserve={!showDirection||undefined}
               aria-expanded={hasDirection} aria-controls="bs-direction" onClick={()=>setDirectionOpen(!hasDirection)}>
               {hasDirection?'收起创意方向':draft.seed?'查看创意方向':'补充创意方向'}
             </button>
           </div>
-          {!!files.length&&<div>
-            {files.map((f,i)=><Upload key={i} file={f} remove={()=>{setFiles(files.filter((_,k)=>i!==k));edit({})}}/>)}
-            {!inputIssue&&<small>保存后附件固定，简报会转为文字。</small>}
+          {!!images.length&&<div>
+            {files.map((f,i)=>imageFile(f)&&renderUpload(f,i))}
+            <small>保存后图片固定，每轮使用。</small>
           </div>}
-          {inputIssue&&<p className="bs-warning" role="alert">{inputIssue}</p>}
           {!!s?.uploads.length&&<div className="bs-row bs-files">{s.uploads.map(f=>
             <button key={f.id} className="bs-thumb" title={f.name} aria-label={'查看上传图 '+f.name}
               onClick={()=>viewUpload(f)}><img alt={f.name} src={f.url}/></button>)}<small>每轮使用</small></div>}
@@ -360,12 +415,12 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
           </button>
         </div>
         <div className="bs-line bs-save" data-reserve={empty||undefined}>
-          <button className="link-btn" disabled={freeze||!!inputIssue} onClick={()=>save()}>保存会话</button>
-          <button className="link-btn" disabled={!!finding} onClick={()=>inspect(true)}>预览与导出</button>
+          <button className="link-btn" disabled={freeze||!!readIssue} onClick={()=>save()}>保存会话</button>
+          <button className="link-btn" disabled={!!finding||!!readIssue} onClick={()=>inspect(true)}>预览与导出</button>
         </div>
       </div>
-      <References key={version} inputVersion={inputVersion} tab={tab} setTab={setTab} draft={draft} finding={finding} setFinding={v=>{say('');setFinding(v)}}
-        session={s} files={files} inputIssue={inputIssue} change={refs=>edit({refs})} busy={freeze}/>
+      <References key={version} inputVersion={inputVersion} tab={tab} setTab={setTab} draft={prepared} finding={finding} setFinding={v=>{say('');setFinding(v)}}
+        session={s} files={images} inputIssue={readIssue} change={refs=>edit({refs})} busy={freeze}/>
     </main>:<main className="bs-main">
       <BrainstormGallery session={s} selected={selected} select={select} busy={busy} error={error} favorite={favorite}
         retry={(round,piece)=>ask({kind:'retry',round,piece})} adopt={(piece,round)=>ask({kind:'adopt',piece,round})} edit={openSetup}/>
@@ -389,12 +444,12 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
     </BrainstormDialog>}
     {preview&&<BrainstormDialog title="脑暴起点" close={()=>inspect(false)}>
       <div className="bs-pad">
-        <div style={{whiteSpace:'pre-wrap'}}>{note(draft)}</div>
-        {files.length>0&&<p className="bs-muted">尚未解析的附件　{files.map(f=>f.name).join('、')}</p>}
+        <div style={{whiteSpace:'pre-wrap'}}>{note(prepared)}</div>
+        {images.length>0&&<p className="bs-muted">上传图片　{images.map(f=>f.name).join('、')}</p>}
         {s?.uploads.map(f=><p key={f.id}>{f.name}</p>)}
         <p>{modes[mode]}　{ids.map(id=>parents.find(p=>p.id===id)?.n).join('、')}</p>
-        <div className="bs-actions"><DownloadText text={[note(draft),modes[mode],...ids.map(id=>parents.find(p=>p.id===id)?.title),
-          ...files.map(f=>f.name),...(s?.uploads.map(f=>f.name)||[])].join('\n')} name="脑暴起点" label="导出起点"/></div>
+        <div className="bs-actions"><DownloadText text={[note(prepared),modes[mode],...ids.map(id=>parents.find(p=>p.id===id)?.title),
+          ...images.map(f=>f.name),...(s?.uploads.map(f=>f.name)||[])].join('\n')} name="脑暴起点" label="导出起点"/></div>
       </div></BrainstormDialog>}
     {history&&<BrainstormDialog title="会话历史" close={()=>list(undefined)}>
       <div className="bs-pad">{!history.length&&<p>还没有保存的会话。</p>}
@@ -407,7 +462,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
         {confirm.kind==='leave'?'离开会丢失本次未保存的修改。可以先返回保存会话。':
           confirm.kind==='adopt'?'将原始简报、所选方向的创意说明和这张图带入新提案。你可以在提交前继续修改。':<>
           <p>{confirm.kind==='retry'?(confirm.piece?'仅重试这张作品。':'只重试本轮未完成项。'):
-            targets[draft.target]+' · '+modes[mode]+' · 10 张。本轮使用'+materials+'。'}</p>
+            targets[draft.target]+' · '+modes[mode]+' · 10 张。本轮使用'+materials+'。'+(!draft.refs.length?'未添加图库参考。':'')}</p>
           {confirm.kind==='start'&&mode==='free'&&!!selected.length&&<p>已勾选作品会存入候选，本轮不会使用这些图。</p>}
           <p className="bs-muted">简报及相关图片将交给已配置的模型处理，可能产生费用。中途停止时，已发出的请求仍可能计费。</p>
         </>}
