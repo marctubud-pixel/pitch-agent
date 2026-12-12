@@ -318,46 +318,23 @@ export function selectAestheticQuadrants(brief = '', carriers = []) {
   ];
 }
 
-/**
- * Automatically pick 1 winning visual candidate per direction in auto mode,
- * preferring `recommended: true` and gracefully falling back to the candidate with
- * the fewest recorded defects (recording fallback notes instead of halting in `waiting`).
- */
+// Only adopt a full set. A rank is a preference, never permission to ignore
+// a defect, a selection hold, or an incomplete inspection.
 export function pickAutoVisualAdoption(project) {
-  const directions = project.mode === 'collab' ? [project.choice] : (project.directions || []);
-  const candidates = (project.artifacts || []).filter((a) => a.stage === 'visual' && a.visual?.candidate);
-  if (!directions.length || !candidates.length) return null;
-
-  const chosen = [];
-  const fallbackNotes = [];
+  const directions=project.directions;
+  if (project.mode!=='auto' || !Array.isArray(directions) || !directions.length) return null;
+  const eligible=(project.artifacts ?? []).filter(({stage,kind,storageKey,visual:v})=>
+    stage==='visual' && kind==='image' && storageKey && v?.role==='main' && v.fastAuto===true &&
+    Number.isInteger(v.candidate) && v.candidate>0 && v.blocked===false && !v.selectionHold &&
+    Array.isArray(v.hardIssues) && !v.hardIssues.length);
+  const chosen=[];
   for (const direction of directions) {
-    const group = candidates.filter((a) => a.visual?.direction === direction);
-    if (!group.length) return null;
-    const winner = group.find((a) => a.visual?.recommended);
-    if (winner) {
-      chosen.push(winner);
-      continue;
-    }
-    // Fallback: pick candidate with fewest hard issues, then highest numeric mean/score
-    const ranked = [...group].sort((a, b) => {
-      const aIssues = Array.isArray(a.visual?.hardIssues) ? a.visual.hardIssues.length : 0;
-      const bIssues = Array.isArray(b.visual?.hardIssues) ? b.visual.hardIssues.length : 0;
-      if (aIssues !== bIssues) return aIssues - bIssues;
-      const aScore = typeof a.visual?.mean === 'number' ? a.visual.mean : 0;
-      const bScore = typeof b.visual?.mean === 'number' ? b.visual.mean : 0;
-      return bScore - aScore;
-    });
-    const best = ranked[0];
-    chosen.push(best);
-    const reason =
-      (Array.isArray(best.visual?.hardIssues) && best.visual.hardIssues.join('；')) ||
-      best.visual?.reason ||
-      '尚无无瑕疵推荐稿，按最少瑕疵兜底采用';
-    fallbackNotes.push(`「${direction}」自动兜底采用 ${best.name}（待人工复核：${reason.slice(0, 120)}）`);
+    const group=eligible.filter(a=>a.visual.direction===direction);
+    const best=group.find(a=>a.visual.recommended===true) ??
+      group.filter(a=>Number.isInteger(a.visual.priority) && a.visual.priority>0)
+        .sort((a,b)=>a.visual.priority-b.visual.priority)[0];
+    if (!best) return null;
+    chosen.push(best.storageKey);
   }
-
-  return {
-    artifacts: chosen.map((a) => a.storageKey),
-    ...(fallbackNotes.length ? { autoFallbackNotes: fallbackNotes, overrideReason: fallbackNotes.join('；') } : {}),
-  };
+  return {artifacts:chosen};
 }

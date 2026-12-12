@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { createNightflight } from './service.mjs';
 
 async function localRequest(service, path, data, origin = 'http://localhost:4420') {
@@ -338,11 +338,22 @@ async function legacyService(t, state, runner) {
   }
   db.prepare('INSERT INTO projects VALUES(?,?,?)').run(project.id,project.revision,JSON.stringify(project));
   db.close();
-  const service=createNightflight({root,runStage:runner,runLayout:runner});
+  const options={root,runStage:runner,runLayout:runner};
+  let service=createNightflight(options);
   t.after(async()=>{service.close();await rm(root,{force:true,recursive:true});});
   const path='/api/projects/example';
   const read=async()=>(await localRequest(service,path)).data.project;
   return {root,database,read,action:data=>localRequest(service,path+'/action',data),
+    reopen() {service.close();service=createNightflight(options);},
+    async download(url) {
+      const chunks=[];
+      const req=Object.assign(Readable.from([]),{method:'GET',url,headers:{host:'localhost'},socket:{remoteAddress:'127.0.0.1'}});
+      const res=Object.assign(new Writable({write(data,encoding,done){chunks.push(data);done();}}),
+        {writeHead(status){this.status=status;this.headersSent=true;}});
+      await service.handle(req,res);
+      assert.equal(res.status,200);
+      return Buffer.concat(chunks).toString();
+    },
     async settled() {
       for(let n=0;n<200;n++) {
         const p=await read();
@@ -549,6 +560,192 @@ test('recovery ignores a reused PID, excludes another server and migrates legacy
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM project_events').get().n,2);
     assert.ok(!db.prepare('SELECT state FROM projects').get().state.includes(file.text));
   } finally {db.close();}
+});
+
+async function approvedEdition(t,runner,{pending=false,legacy=false,...extra}={}) {
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const file=(name,stage,kind,fields={})=>({name,kind,stage,storageKey:name,url:'/api/projects/example/files/'+name,
+    ...(!legacy && {storedHash:digest(fields.text || name)}),...fields});
+  const deck=file('approved.pptx','layout','pptx');
+  const plan=file('逐页稿-11111111-1111-1111-1111-111111111111.plan.json','layout','text',{text:'{}'});
+  const photo=file('image.png','visual','image',{visual:{role:'main',direction:'A',candidate:1}});
+  const artifacts=[photo,plan,deck,file('preview.jpg','layout','image',{renderPage:1}),
+    file('report.md','final','text'),file('contact.jpg','final','image')];
+  const project=await legacyService(t,{stage:'final',status:pending?'waiting':'done',choice:'A',directions:['A','B','C'],
+    attachments:[file('brief.txt','brief','attachment')],
+    artifacts,
+    visualAdoption:{artifacts:[photo.storageKey],materials:[file('notes.md','layout','attachment')]},
+    finalReview:{protocol:'case-b-1.2.0',outcome:'ready',auditComplete:true,...(!pending && {acceptedAt:'2026-01-02'}),
+      pages:[1],report:'report.md',contact:'contact.jpg',pptx:deck.name,sha256:digest(deck.name)},
+    deckStyle:'editorial',layoutFromManuscript:true,stageVersions:{visual:2},
+    feedback:[{stage:'visual',version:2,text:'保留原标识'}],...extra},runner);
+  for(const a of [...artifacts,{name:'brief.txt'},{name:'notes.md'}])
+    await writeFile(join(project.root,'example','files',a.name),a.text || a.name);
+  return project;
+}
+
+const restoreAction=(project,opId='restore',version=project.versions.at(-1))=>({
+  kind:'restore_version',opId,expectedRevision:project.revision,text:version.restoreId,
+});
+
+test('clearance survives restoring an accepted edition, then expires if its deck or review evidence changes',async t=>{
+  const p=await approvedEdition(t,async()=>{throw Error('模拟中断');},{pending:true});
+  const pending=await p.read();
+  assert.equal(pending.delivery.state,'review');
+  const accepted=(await p.action({kind:'accept_final',expectedRevision:pending.revision})).data.project;
+  assert.equal(accepted.delivery.cleared,true);
+  await p.action({kind:'message',text:'修改画面',targetStage:'visual',expectedRevision:accepted.revision});
+  const restored=(await p.action(restoreAction(await p.settled()))).data.project;
+  assert.equal(restored.delivery.cleared,true);
+  assert.equal(restored.delivery.state,'accepted');
+  for (const name of ['approved.pptx','report.md','contact.jpg','preview.jpg']) {
+    const path=join(p.root,'example','files',name);
+    await writeFile(path,'被换掉的文件');
+    const stale=await p.read();
+    assert.equal(stale.delivery.state,'stale',name);
+    assert.equal(stale.delivery.cleared,false);
+    await writeFile(path,name);
+  }
+});
+
+test('legacy done flags, missing audit proof and inconsistent receipts can never grant clearance',async t=>{
+  for(const [extra,expected] of [
+    [{finalReview:{outcome:'pass',pages:[1]}},'unverified'],
+    [{finalReview:{outcome:'ready',pptx:'approved.pptx',sha256:'0'.repeat(64)}},'stale'],
+    [{legacy:true},'stale'],
+  ]) {
+    const p=await approvedEdition(t,async()=>{throw Error('模拟中断');},extra);
+    const state=await p.read();
+    assert.equal(state.delivery.state,expected);
+    assert.equal(state.delivery.cleared,false);
+    assert.equal(await p.download(state.artifacts.find(a=>a.kind==='pptx').url),'approved.pptx');
+    await p.action({kind:'message',text:'改图',targetStage:'visual',expectedRevision:1});
+    const failed=await p.settled();
+    assert.doesNotMatch(failed.versions[0].restoreLabel,/已验收/);
+    const result=await p.action(restoreAction(failed));
+    if(extra.finalReview?.sha256) assert.equal(result.status,409);
+    else {
+      assert.equal(result.status,200);
+      assert.equal(result.data.project.delivery.cleared,false);
+    }
+  }
+});
+
+test('a failed revision can restore an accepted edition and undo that restore without replaying jobs',async t=>{
+  const calls=[];
+  const p=await approvedEdition(t,async({project})=>{
+    calls.push({refs:project.previousVisual?.length,attachments:project.attachments.map(f=>f.name)});
+    throw Error('模拟返工中断');
+  });
+  const original=await p.read();
+  await p.action({kind:'message',targetStage:'visual',text:'换材质',expectedRevision:1,
+    attachments:[{name:'later.png',data:Buffer.from('synthetic').toString('base64')}]});
+  const failed=await p.settled();
+  assert.equal(failed.status,'failed');
+  assert.equal(failed.attachments.length,2);
+  assert.match(failed.versions[0].restoreLabel,/已验收/);
+  assert.doesNotMatch(JSON.stringify(failed),/"(?:snapshot|storedHash|storageKey|versionPath|attemptKey|commands)"/);
+  p.reopen();
+  const command=restoreAction(failed);
+  assert.equal((await p.action({...command,expectedRevision:1})).status,409);
+  assert.equal((await p.action({...command,opId:undefined})).status,400);
+  assert.equal((await p.action({...command,text:'unknown-version'})).status,409);
+  const restored=(await p.action(command)).data.project;
+  assert.equal(restored.revision,failed.revision+1);
+  for(const key of ['status','stage','finalReview','artifacts','visualAdoption','attachments','stageVersions','feedback','deckStyle'])
+    assert.deepEqual(restored[key],original[key],key);
+  assert.equal(restored.versions.length,2);
+  assert.equal((await p.action(command)).data.project.revision,restored.revision);
+  assert.equal((await p.action(restoreAction(restored))).status,409);
+  const undo=(await p.action(restoreAction(restored,'undo'))).data.project;
+  assert.equal(undo.status,'failed');
+  assert.deepEqual(undo.attachments,failed.attachments);
+  assert.deepEqual(undo.feedback,failed.feedback);
+  assert.equal(calls.length,1);
+  assert.equal((await p.action({kind:'retry',expectedRevision:failed.revision})).status,409);
+  const retry={kind:'retry',expectedRevision:undo.revision,opId:'retry'};
+  await p.action(retry);await p.settled();await p.action(retry);
+  assert.deepEqual(calls,[{refs:1,attachments:['brief.txt','later.png']},{refs:1,attachments:['brief.txt','later.png']}]);
+});
+
+test('a style switch keeps the accepted original, rejects stale/busy restores, and retains the replacement',async t=>{
+  const gate=Promise.withResolvers();
+  const reviewInputs=[];
+  const p=await approvedEdition(t,async({dir,stage,project})=>{
+    if (stage==='final') {
+      reviewInputs.push(project.artifacts.filter(a=>a.kind==='pptx').map(a=>a.name));
+      throw Error('模拟新稿复查失败');
+    }
+    await gate.promise;
+    const name='提案-22222222-2222-2222-2222-222222222222.pptx';
+    await writeFile(join(dir,name),'new');await writeFile(join(dir,'new-page.jpg'),'page');
+    return {pages:1,artifacts:[{kind:'pptx',name},{kind:'image',renderPage:1,name:'new-page.jpg'}]};
+  });
+  assert.equal((await p.action({kind:'deck_style',text:'consulting',expectedRevision:1})).status,200);
+  const busy=await p.read();
+  const denied=await p.action({kind:'restore_version',opId:'busy',text:'not-a-version',expectedRevision:busy.revision});
+  gate.resolve();
+  assert.equal(denied.status,409);
+  const switched=await p.settled();
+  assert.equal(switched.deckStyle,'consulting');
+  assert.equal(switched.delivery.state,'draft');
+  assert.equal(switched.finalReview,undefined);
+  assert.ok(!switched.artifacts.some(a=>a.stage==='final'));
+  const [a,b]=await Promise.all([p.action(restoreAction(switched,'one')),p.action(restoreAction(switched,'two'))]);
+  assert.deepEqual([a.status,b.status].sort(),[200,409]);
+  const restored=await p.read();
+  assert.equal(restored.deckStyle,'editorial');
+  assert.equal(restored.status,'done');
+  assert.equal(restored.finalReview.acceptedAt,'2026-01-02');
+  const back=(await p.action(restoreAction(restored,'back'))).data.project;
+  assert.equal(back.deckStyle,'consulting');
+  assert.equal(back.status,'waiting');
+  assert.equal(back.awaitingLayoutReview,true);
+  assert.deepEqual(back.artifacts,switched.artifacts);
+  const send={kind:'review_direction',expectedRevision:back.revision,opId:'send-review'};
+  assert.equal((await p.action({...send,expectedRevision:1})).status,409);
+  assert.equal((await p.action(send)).status,200);
+  const failed=await p.settled();
+  assert.equal(failed.stage,'final');
+  assert.equal(failed.status,'failed');
+  assert.equal((await p.action(send)).data.project.revision,failed.revision);
+  assert.deepEqual(reviewInputs,[[switched.artifacts.find(a=>a.kind==='pptx').name]]);
+  const approved=(await p.action(restoreAction(failed,'rescue',failed.versions[0]))).data.project;
+  assert.equal(approved.delivery.cleared,true);
+  assert.equal(approved.finalReview.pptx,'approved.pptx');
+});
+
+test('incomplete replacement pages never inherit or invalidate an existing sign-off',async t=>{
+  const p=await approvedEdition(t,async()=>({pages:2,artifacts:[
+    {kind:'pptx',name:'提案-33333333-3333-3333-3333-333333333333.pptx'},
+    {kind:'image',name:'page2.jpg',renderPage:2},
+  ]}));
+  const before=await p.read();
+  await p.action({kind:'deck_style',text:'consulting',expectedRevision:before.revision});
+  const after=await p.settled();
+  assert.match(after.error,/已保留原稿/);
+  for (const key of ['artifacts','finalReview','delivery','versions','deckStyle','status']) assert.deepEqual(after[key],before[key]);
+});
+
+test('legacy partial histories are download-only and changed or missing originals cannot replace the active branch',async t=>{
+  const p=await approvedEdition(t,async()=>{throw Error('暂停');},{versions:[
+    {stage:'final',at:'2026-01-01',artifacts:[{name:'old.pptx',kind:'pptx',storageKey:'old.pptx'}]},
+  ]});
+  await p.action({kind:'message',text:'再排一版',expectedRevision:1});
+  const failed=await p.settled();
+  assert.equal(failed.versions[0].restoreId,undefined);
+  assert.match(failed.versions[0].restoreUnavailable,/仅可下载/);
+  const restore=restoreAction(failed);
+  for(const name of ['brief.txt','notes.md','preview.jpg','image.png','approved.pptx']) {
+    const path=join(p.root,'example','files',name);
+    await writeFile(path,'不同内容');
+    assert.equal((await p.action(restore)).status,409,name);
+    assert.deepEqual(await p.read(),failed);
+    await writeFile(path,name);
+  }
+  await rm(join(p.root,'example','files','notes.md'));
+  assert.equal((await p.action(restore)).status,409);
+  assert.deepEqual(await p.read(),failed);
 });
 
 test('final review returns to the named stage and waits for a person; completed attempts are removed',async t=>{
@@ -837,4 +1034,25 @@ test('two posters from one campaign each receive only their own image and cannot
   assert.deepEqual(seen.sort(),['a','b']);
   assert.deepEqual(board.finding.images.map(i=>[i.title,i.sourceUrl]),[['画面来自b',url+'/b.png']]);
   assert.equal(board.finding.implication,'只属于b');
+});
+
+test('an old layout with a differently named review can be recovered only as its own pinned draft',async t=>{
+  const p=await approvedEdition(t,async()=>{throw Error('模拟返工中断');},{legacy:true,
+    finalReview:{protocol:'case-b-1.2.0',outcome:'ready',acceptedAt:'2026-01-01',pptx:'superseded.pptx',sha256:'0'.repeat(64)}});
+  const before=await p.read();
+  assert.equal(before.delivery.state,'stale');
+  await p.action({kind:'message',targetStage:'visual',expectedRevision:before.revision,text:'重排'});
+  const failed=await p.settled();
+  assert.match(failed.versions[0].restoreLabel,/待核验/);
+  const path=join(p.root,'example','files','approved.pptx');
+  await writeFile(path,'changed');
+  assert.equal((await p.action(restoreAction(failed))).status,409);
+  await writeFile(path,'approved.pptx');
+  const response=await p.action(restoreAction(failed));
+  assert.equal(response.status,200);
+  const result=response.data.project;
+  assert.equal(result.delivery.state,'stale');
+  assert.equal(result.delivery.cleared,false);
+  assert.deepEqual(result.finalReview,before.finalReview);
+  assert.equal(await p.download(result.artifacts.find(a=>a.kind==='pptx').url),'approved.pptx');
 });

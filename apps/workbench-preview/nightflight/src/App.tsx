@@ -31,6 +31,9 @@ const hash = () => location.hash.slice(1);
 const navigate = (route: string) => {
   location.hash = route;
 };
+const Brainstorm = lazy(() => import('./components/Brainstorm'));
+const localWorkbench = !new URLSearchParams(location.search).has('personal') &&
+  ['localhost', '127.0.0.1'].includes(location.hostname);
 const QingyuCopyReading = lazy(() => import('./components/QingyuCopyReading'));
 
 const QingyuVisualReading = lazy(() => import('./components/QingyuVisualReading'));
@@ -47,6 +50,9 @@ export function App() {
     [outline, setOutline] = useState<OutlineSelection>(defaultOutline),
     draft = useRef(crypto.randomUUID()),
     lock = useRef(false);
+  const brainstormOrigin = useRef<{route:string; text:string; files:File[]; target?:'kv'|'packaging'}>({
+    route:'/', text:'', files:[],
+  });
   const composerRef = useRef<HTMLInputElement>(null);
   const [chat, setChat] = useState(false),
     [log, setLog] = useState(false),
@@ -125,9 +131,9 @@ export function App() {
   useEffect(() => {
     if (!workspace || !p) return;
     const finalDecision = p.stage==='final' && ['ready','blocked'].some(outcome=>p.finalReview?.outcome===outcome);
-    if (p.status === 'waiting' && p.stage !== 'research' && !finalDecision && lastStatus.current !== 'waiting') setChat(true);
+    if (p.status === 'waiting' && p.stage !== 'research' && !p.awaitingLayoutReview && !finalDecision && lastStatus.current !== 'waiting') setChat(true);
     if (p.status === 'done' && lastStatus.current && lastStatus.current !== 'done') {
-      if (skipCelebration.current) {
+      if (skipCelebration.current || p.delivery?.cleared===false) {
         skipCelebration.current = false;
       } else {
         setParty(true);
@@ -164,6 +170,35 @@ export function App() {
     setOutline(defaultOutline);
     draft.current = crypto.randomUUID();
     navigate('/new');
+  }
+  function brainstorm(text = '', attachments: File[] = [], options?: OutlineSelection) {
+    if (start && options) {
+      setBrief(text);
+      setFiles(attachments);
+      setOutline(options);
+    }
+    brainstormOrigin.current = {route:route || '/', text, files:attachments, target:options?.kind || undefined};
+    navigate('/brainstorm');
+  }
+  async function openBrainstorm() {
+    if (!workspace || !p) return brainstorm();
+    if (busy) return;
+    const source = hash();
+    setBusy(true);
+    try {
+      const files = await Promise.all((p.attachments || []).filter(a => !a.visualOnly).map(async a => {
+        const response = await fetch(a.url);
+        if (!response.ok) throw Error('无法读取项目附件 ' + a.name);
+        const blob = await response.blob();
+        return new File([blob],a.name,{type:blob.type});
+      }));
+      if (source === hash()) brainstorm(p.brief === '请根据随附的 Brief 制作提案。' ? '' : p.brief,
+        files, {...defaultOutline, kind:p.proposalKind || ''});
+    } catch (e) {
+      if (source === hash()) error(e instanceof Error ? e.message : '项目附件读取失败');
+    } finally {
+      setBusy(false);
+    }
   }
   async function create(m: Mode) {
     if (lock.current) return;
@@ -204,7 +239,7 @@ export function App() {
         attachments,
         ...options,
         expectedRevision:
-          kind === 'message' || kind === 'confirm_brief' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind === 'research_digest' || kind === 'accept_final' || kind === 'deck_style' ? p.revision : undefined,
+          kind === 'retry' || kind === 'message' || kind === 'confirm_brief' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind === 'research_digest' || kind === 'accept_final' || kind === 'deck_style' || kind === 'review_direction' ? p.revision : undefined,
         opId: crypto.randomUUID(),
       });
       generation.current++;
@@ -228,6 +263,20 @@ export function App() {
   const streams = workspace ? buildExecutionStreams(p) : { primary: [], all: [] };
   const botStatus = workspace ? deriveBotStatus(p, streams.primary) : undefined;
   const chatMessages = workspace ? deriveChatMessages(p) : [];
+  if (localWorkbench && routePath === '/brainstorm') {
+    const source = brainstormOrigin.current;
+    return <Suspense fallback={<p className="pending">正在打开创意脑暴…</p>}>
+      <Brainstorm initialBrief={source.text} initialFiles={source.files} initialTarget={source.target}
+        onBack={() => navigate(source.route)}
+        onAdopt={(text, attachments, target) => {
+          draft.current = crypto.randomUUID();
+          setBrief(text);
+          setFiles(attachments);
+          setOutline({ ...defaultOutline, kind:target });
+          navigate('/new');
+        }} />
+    </Suspense>;
+  }
   if (routePath === '/reference/qingyu/visual') return (
     <Suspense fallback={<p className="pending">正在读取青屿视觉稿…</p>}>
       <QingyuVisualReading directionId={new URLSearchParams(query).get('dir')} />
@@ -258,6 +307,8 @@ export function App() {
         chatOpen={chat}
         onToggleChat={() => setChat(!chat)}
         onReset={newProject}
+        onBrainstorm={localWorkbench && !start && !mode
+          ? openBrainstorm : undefined}
         onLibrary={() => {
           if (!workspace) { navigate('/library'); return; }
           setLibrary(true);
@@ -308,6 +359,7 @@ export function App() {
           initialBrief={brief}
           initialFiles={files}
           initialOutline={outline}
+          onBrainstorm={localWorkbench ? brainstorm : undefined}
           projects={projects}
           onSubmit={(b, f, options) => {
             setOutline(options);
@@ -357,6 +409,16 @@ export function App() {
             {library && (
               <Library
                 initialId={p.id}
+                restored={(project) => {
+                  if (project.id !== p.id) return;
+                  generation.current++;
+                  lastStatus.current = project.status;
+                  put(project);
+                  setParty(false);
+                  setNotice(false);
+                  setChat(false);
+                  error('');
+                }}
                 projects={projects}
                 close={() => setLibrary(false)}
                 open={(project) => {

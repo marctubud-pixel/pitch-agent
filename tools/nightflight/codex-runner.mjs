@@ -1014,7 +1014,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   return (await executeFile(await pythonBinary(), ['-I','-B','-c',script,path,fromLayout ? 'layout' : 'attachment'], {signal, timeout:15000, maxBuffer:1024 * 1024})).stdout;
 }
 
-async function readInputs(dir, project, stage, signal) {
+export async function readInputs(dir, project, stage, signal) {
   const texts = [], images = [];
   let size = 0;
   const append = (name, text) => {
@@ -1078,7 +1078,7 @@ function textOutput(result) {
   return body.trim();
 }
 
-async function ownGeneratedImage(result, codexHome) {
+export async function ownGeneratedImage(result, codexHome) {
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(result.threadId)) throw Error('生图缺少有效的 Codex 会话身份');
   const folder = join(codexHome, 'generated_images', result.threadId);
   if (await realpath(folder).catch(()=>null) !== folder) {
@@ -1357,6 +1357,42 @@ async function prepareVisualPlans({project, images, active, call, dir, signal, s
   }
 }
 
+export async function codexFactory({dir,signal,binary,model,stage,codexHome=process.env.CODEX_HOME || join(homedir(),'.codex')}) {
+  const home = await realpath(codexHome);
+  const config = await readFile(join(home,'config.toml'),'utf8').catch(()=> '');
+  const configuredModel = config.split(/^\s*\[/m,1)[0].match(/^\s*model\s*=\s*"([\w.-]+)"/m)?.[1];
+  const selectedModel = model || configuredModel;
+  if (!selectedModel) throw Error('请先在本机 Codex 设置中选择模型');
+  const programPath = binary || await executable('codex');
+  await checkCodex(programPath);
+  const env = Object.fromEntries(['PATH','HOME','TMPDIR','LANG','LC_ALL','USER','LOGNAME','SSL_CERT_FILE','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+  env.CODEX_HOME = home;
+  const login = await executeFile(programPath, ['login','status'], {env,signal,timeout:10000,maxBuffer:16384})
+    .catch(()=>null);
+  if (!login || !/^Logged in using ChatGPT\s*$/im.test(login.stdout+'\n'+login.stderr)) {
+    throw Error('请先使用 ChatGPT 账户登录本机 Codex，再重试本阶段');
+  }
+  const makeProvider = (generate, search = stage==='research') => createCodexProvider({
+    binary:programPath, model:selectedModel, rootDir:join(dir,'.codex-runs'), timeoutMs:900000,
+    spawn(program, args, options) {
+      const disabled = ['apps','workspace_dependencies','in_app_local_automation','hooks','plugins','shell_tool','unified_exec','multi_agent','skill_search','computer_use','browser_use','browser_use_external','in_app_browser','view_image','skill_mcp_dependency_install'];
+      const flags = ['--ignore-rules', ...disabled.flatMap(name=>['--disable',name]), '-c','model_provider="openai"','-c','forced_login_method="chatgpt"','-c','web_search='+JSON.stringify(search?'live':'disabled')];
+      flags.push(generate || search?'--enable':'--disable','code_mode_host');
+      flags.push(generate?'--enable':'--disable','image_generation');
+      const child = spawn(program,[...args.slice(0,-1), ...flags,'-'], {...options,env});
+      // npm's codex launcher starts a native executable. Cancel the whole owned group.
+      return {
+        stdin:child.stdin, stdout:child.stdout, stderr:child.stderr, on:child.on.bind(child),
+        kill(signal) {
+          if (options.detached && process.platform !== 'win32' && child.pid > 1) return process.kill(-child.pid,signal);
+          return child.kill(signal);
+        },
+      };
+    },
+  });
+  return {makeProvider, codexIdentity:selectedModel, home};
+}
+
 export function createStageRunner({binary, model, historicalPanels = false, researchDependencies = {}, visualSearch, codexHome = process.env.CODEX_HOME || join(homedir(),'.codex')} = {}) {
   return async function run({stage, project, dir, checkpointDir, onEvent, signal}) {
     if (!Object.hasOwn(stages, stage)) throw Error('不支持的模型阶段');
@@ -1388,43 +1424,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
       } : {}),
       ...(stage==='research' ? {previousResearch:project.previousResearch || null,researchFollowup:!!project.researchFollowup} : {}),
     });
-    let codexIdentity;
-    async function codexFactory() {
-      const home = await realpath(codexHome);
-      const config = await readFile(join(home,'config.toml'),'utf8').catch(()=> '');
-      const configuredModel = config.split(/^\s*\[/m,1)[0].match(/^\s*model\s*=\s*"([\w.-]+)"/m)?.[1];
-      const selectedModel = model || configuredModel;
-      if (!selectedModel) throw Error('请先在本机 Codex 设置中选择模型');
-      codexIdentity=selectedModel;
-      const programPath = binary || await executable('codex');
-      await checkCodex(programPath);
-      const env = Object.fromEntries(['PATH','HOME','TMPDIR','LANG','LC_ALL','USER','LOGNAME','SSL_CERT_FILE','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
-      env.CODEX_HOME = home;
-      const login = await executeFile(programPath, ['login','status'], {env,signal,timeout:10000,maxBuffer:16384})
-        .catch(()=>null);
-      if (!login || !/^Logged in using ChatGPT\s*$/im.test(login.stdout+'\n'+login.stderr)) {
-        throw Error('请先使用 ChatGPT 账户登录本机 Codex，再重试本阶段');
-      }
-      return (generate, search = stage==='research') => createCodexProvider({
-        binary:programPath, model:selectedModel, rootDir:join(dir,'.codex-runs'), timeoutMs:900000,
-        spawn(program, args, options) {
-          const disabled = ['apps','workspace_dependencies','in_app_local_automation','hooks','plugins','shell_tool','unified_exec','multi_agent','skill_search','computer_use','browser_use','browser_use_external','in_app_browser','view_image','skill_mcp_dependency_install'];
-          const flags = ['--ignore-rules', ...disabled.flatMap(name=>['--disable',name]), '-c','model_provider="openai"','-c','forced_login_method="chatgpt"','-c','web_search='+JSON.stringify(search?'live':'disabled')];
-          flags.push(generate || search?'--enable':'--disable','code_mode_host');
-          flags.push(generate?'--enable':'--disable','image_generation');
-          const child = spawn(program,[...args.slice(0,-1), ...flags,'-'], {...options,env});
-          // npm's codex launcher starts a native executable. Cancel the whole owned group.
-          return {
-            stdin:child.stdin, stdout:child.stdout, stderr:child.stderr, on:child.on.bind(child),
-            kill(signal) {
-              if (options.detached && process.platform !== 'win32' && child.pid > 1) return process.kill(-child.pid,signal);
-              return child.kill(signal);
-            },
-          };
-        },
-      });
-    }
-    const makeProvider = desktop ? () => desktop : await codexFactory();
+    const {makeProvider, codexIdentity} = desktop ? {makeProvider:() => desktop} : await codexFactory({dir,signal,binary,model,stage,codexHome});
     const reviewer = makeProvider(false);
     const editor = makeProvider(false,false);
     const creator = stage === 'visual' && desktop ? desktopImageProvider(process.env.ONEPITCH_TEXT_EXECUTABLE,dir,signal,onEvent) : stage === 'visual' ? makeProvider(true) : reviewer;
@@ -1731,9 +1731,16 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
         await writeFile(join(dir,'visual-review-set.json'),JSON.stringify(comparison,null,2),{flag:'wx',mode:0o600});
         holdSimilarPosterDirections(comparison,representatives);
       }
-      // Generate real category-aware extension (延展图) + physical/media mockup (样机图) for EVERY candidate draft in each direction
+      // Do not spend more image calls on a fast candidate already known to be unusable.
       if (desktop && !visualSearch && project.generateVisualDerivatives !== false) {
         const outputKind = classifyVisualOutputKind({ project, packaging, poster });
+        // Use the same human-supplied context as the creative task. Keep
+        // uploaded text and feedback local to the selector, out of the prompt.
+        const sceneBrief = outputKind === 'event' ? project.brief || '' : [
+          project.brief,
+          ...inputs.texts.filter(t => t.text && project.attachments?.some(a => a.name === t.name)).map(t => t.text),
+          ...(project.feedback ?? []).filter(f => f.stage === 'visual' && (!f.source || f.source === 'user')).map(f => f.text),
+        ].filter(Boolean).join('\n');
         const derivativeTasks = [];
         for (const {direction, images, drafts} of directionBatches) {
           const dirIndex = Math.max(0, all.indexOf(direction));
@@ -1741,6 +1748,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
           const slogan = selected.get(direction)?.main || direction;
           const orderedDrafts = [...drafts].sort((a, b) => Number(!!b.visual.recommended) - Number(!!a.visual.recommended));
           for (const draft of orderedDrafts) {
+            if (draft.visual.fastAuto && draft.visual.blocked) continue;
             const candNum = draft.visual.candidate ?? 1;
             const candImage = images[candNum - 1];
             if (!candImage) continue;
@@ -1756,16 +1764,20 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
               mainFormat: mainFormat || 'portrait',
               direction,
               slogan,
-              brief: project.brief || '',
+              brief: sceneBrief,
+              title: project.title,
               directionIndex: dirIndex,
             });
+            if (!specs.some(spec => spec.role === 'mockup')) {
+              await onEvent?.('「' + direction + '」第 ' + candNum + ' 稿没有符合简报限制的默认场景，跳过样机。');
+            }
             for (const spec of specs) {
               derivativeTasks.push({ direction, dirNum, candNum, candImage, spec });
             }
           }
         }
         if (derivativeTasks.length) {
-          await onEvent?.('正在为全部 ' + directionBatches.length + ' 个方向的每版候选主视觉生成对应延展图与实景样机（共 ' + derivativeTasks.length + ' 张）');
+          await onEvent?.('正在为候选主视觉生成延展图与实景样机（共 ' + derivativeTasks.length + ' 张）');
           const batchSize = 3;
           for (let i = 0; i < derivativeTasks.length; i += batchSize) {
             signal?.throwIfAborted();
@@ -1796,6 +1808,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
                     format: actualFormat,
                     label: spec.label,
                     subject: spec.subject,
+                    ...(spec.scene ? {scene:spec.scene,sceneProfile:spec.sceneProfile} : {}),
                   },
                 };
               }),

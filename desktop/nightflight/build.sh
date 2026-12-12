@@ -4,7 +4,7 @@ source_dir=$(cd "$(dirname "$0")" && pwd)
 repo=${1:?请提供含有已构建工作台的仓库目录}
 app=${2:?请提供新的 .app 输出路径}
 profile=${3:-desktop}
-case "$profile" in desktop|review) ;; *) echo "数据配置只能是 desktop 或 review" >&2; exit 1 ;; esac
+case "$profile" in desktop|review|brainstorm) ;; *) echo "数据配置只能是 desktop、review 或 brainstorm" >&2; exit 1 ;; esac
 test ! -e "$app"
 test -f "$repo/apps/workbench-preview/dist/nightflight/index.html"
 contents="$app/Contents"
@@ -23,8 +23,8 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-if test "$profile" = review; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier cn.onepitch.desktop.review" "$contents/Info.plist"
+if test "$profile" != desktop; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier cn.onepitch.desktop.$profile" "$contents/Info.plist"
 fi
 if test -n "${NIGHTFLIGHT_PYTHON:-}"; then
   test -x "$NIGHTFLIGHT_PYTHON"

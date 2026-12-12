@@ -16,6 +16,7 @@ interface Props {
   onToggleChat: () => void;
   onReset: () => void;
   onLibrary: () => void;
+  onBrainstorm?: () => void;
   unread: boolean;
 }
 
@@ -69,8 +70,9 @@ export function TopBar(p: Props) {
       {personal && (
         <form method="post" action="/logout"><button className="btn" type="submit">退出登录</button></form>
       )}
-      {(p.inWorkspace || settings || personal) && (
+      {(p.inWorkspace || settings || personal || p.onBrainstorm) && (
         <div className="topbar-right">
+          {p.onBrainstorm && <button type="button" className="btn" onClick={p.onBrainstorm}>创意脑暴</button>}
           {p.inWorkspace && <>
           {!personal && <span className="tag-demo">本地工作台</span>}
           <button

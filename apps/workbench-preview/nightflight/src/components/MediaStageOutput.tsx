@@ -1,6 +1,6 @@
 import { VisualReview, type CandidateReview } from '../../../src/proposal/qingyu-visual/VisualReview';
 import { useState } from 'react';
-import { isDeckPreview, safeURL, visualCandidateStatus, type Artifact, type DeckStyle, type Project } from '../live';
+import { deliveryLabel, isDeckPreview, safeURL, visualCandidateStatus, type Artifact, type DeckStyle, type Project } from '../live';
 import type { Act } from './ChatPanel';
 import { VisualImageGallery, type GalleryDirection } from '../../../src/proposal/qingyu-visual/VisualImageGallery';
 import { DeckPreview } from './DeckPreview';
@@ -268,7 +268,9 @@ export function MediaStageOutput({
           <DeckStyleSwitcher p={p} act={act} busy={busy} />
         </h2>
         {deck ? <DeckPreview key={deck.url} file={deck} foldIndex outline={outline} /> : <p>本版可下载 PPTX，在线预览尚未就绪。</p>}
-        <DeckDownloads files={pptx} htmlFile={htmlDeck} />
+        {p.awaitingLayoutReview && p.status==='waiting' &&
+          <button type="button" className="btn btn-dark" disabled={busy} onClick={()=>void act('review_direction','')}>送交终审</button>}
+        <DeckDownloads p={p} files={pptx} htmlFile={htmlDeck} />
       </section>
     );
   }
@@ -276,7 +278,7 @@ export function MediaStageOutput({
   const refinement=p.finalReview;
   const proof=refinement && (refinement.outcome==='ready' || refinement.outcome==='blocked') ? refinement : null;
   const overview=proof && saved.find(file=>file.name===proof.contact);
-  const canAcceptFinal = Boolean(proof && proof.outcome==='ready' && !proof.acceptedAt && p.stage==='final' && p.status==='waiting');
+  const canAcceptFinal = Boolean((!p.delivery || p.delivery.state==='review') && proof && proof.outcome==='ready' && !proof.acceptedAt && p.stage==='final' && p.status==='waiting');
   if (!deck && !pptx.length && !reviews.length) {
     return <p className="pending">等待排版稿，随后进入终审。</p>;
   }
@@ -288,6 +290,9 @@ export function MediaStageOutput({
             {priorFinal ? '退回的提案' : proof ? '精修版提案' : '本版提案'}
             {!priorFinal && <DeckStyleSwitcher p={p} act={act} busy={busy} />}
           </h2>
+          {!priorFinal && p.delivery && <div className={'nf-clearance '+(p.delivery.cleared?'ok':'')} role="status">
+            <strong>{deliveryLabel(p)}</strong><span>{p.delivery.reason}</span>
+          </div>}
           {deck && <DeckPreview key={deck.url} file={deck} foldIndex outline={outline} />}
           {(canAcceptFinal || pptx.length > 0 || htmlDeck || overview) && (
             <div className="deliver">
@@ -309,7 +314,7 @@ export function MediaStageOutput({
                   href={safeURL(file.url)}
                   download={file.name}
                 >
-                  {pptx.length === 1 ? (priorFinal ? '下载退回版 PPTX' : '下载可编辑 PPTX') : '下载 ' + file.name}
+                  {pptx.length === 1 ? (priorFinal ? '下载退回版 PPTX' : p.delivery && !p.delivery.cleared ? '下载待核稿 PPTX' : '下载可编辑 PPTX') : '下载 ' + file.name}
                 </a>
               ))}
               {htmlDeck && (
@@ -330,7 +335,7 @@ export function MediaStageOutput({
         <h2>终审记录</h2>
         {reviews.length ? (
           <>
-            <p className="demo-banner">{proof?.outcome==='blocked' ? '必改项待处理' :
+            <p className="demo-banner">{p.delivery && !priorFinal ? deliveryLabel(p) : proof?.outcome==='blocked' ? '必改项待处理' :
               proof?.outcome==='ready' ? (proof.acceptedAt ? '提案人已验收' : '已通过终审') :
                 priorFinal ? '上一版退回意见' : '本地审读记录'}</p>
             {reviews.map((review) => <ReviewRecord key={review.url} file={review} />)}
@@ -351,13 +356,13 @@ export function MediaStageOutput({
   );
 }
 
-function DeckDownloads({ files, htmlFile, returned = false }: { files: Artifact[]; htmlFile?: Artifact; returned?: boolean }) {
+function DeckDownloads({ p, files, htmlFile, returned = false }: { p:Project; files: Artifact[]; htmlFile?: Artifact; returned?: boolean }) {
   if (!files.length && !htmlFile) return null;
   return (
     <div className="deliver">
       {files.map((file) => (
         <a key={file.url} data-artifact={file.name} className="btn btn-dark" href={safeURL(file.url)} download={file.name}>
-          {files.length === 1 ? returned ? '下载退回版 PPTX' : '下载可编辑 PPTX' : '下载 ' + file.name}
+          {files.length === 1 ? returned ? '下载退回版 PPTX' : p.delivery && !p.delivery.cleared ? '下载待核稿 PPTX' : '下载可编辑 PPTX' : '下载 ' + file.name}
         </a>
       ))}
       {htmlFile && (

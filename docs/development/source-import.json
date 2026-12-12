@@ -2251,16 +2251,16 @@
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/App.tsx": {
-      "sha256": "f6861768f1d65658419ef986af564a161739c2d85371c0d389902ee2b413ef6c",
-      "reason": "支持三风格提案版式本地即时切换（deck_style）且切换风格不重复触发完成弹窗。"
+      "sha256": "41aa038313f386d1157630967a4f4ddce6a928fdc4b28fcf525b99d9d4c98bac",
+      "reason": "接入独立脑暴入口、创意会话或本机模型适配器，保留提案模式与原始导入身份。接入同版交付判断、必改返工或可逆的版本历史。"
     },
     "apps/workbench-preview/nightflight/src/components/Attachments.tsx": {
       "sha256": "1bd9cd31bbfe89a109a4c992a2d3c62167d15fd6b58b450b890861f148cfc45f",
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/components/ChatPanel.tsx": {
-      "sha256": "5d1faced2b0359c8d17691447209d5f8964527fe663b1a585d1534d7998d7ed6",
-      "reason": "将右侧对话收口为主理人阶段里程碑汇报、可点击跳转交付链接与富方向决策卡，不再逐条刷底层事件。"
+      "sha256": "d959266f28b0da136d2915661da88e6783c20159570ca3adf19ec8d4bb37bee8",
+      "reason": "将右侧对话收口为主理人阶段里程碑汇报、可点击跳转交付链接与富方向决策卡，不再逐条刷底层事件。接入同版交付判断、必改返工或可逆的版本历史。"
     },
     "apps/workbench-preview/nightflight/src/components/DetailSheet.tsx": {
       "sha256": "7a0be2d3b5a8e3b61dd4bb5d05020449cc35da439dbd8253e7307151de0bd0ca",
@@ -2271,24 +2271,24 @@
       "reason": "夜航研究页及入口按项目模式展示首轮取证、定向补查与协作决定。"
     },
     "apps/workbench-preview/nightflight/src/components/Library.tsx": {
-      "sha256": "6e33a3e89ce3cebe1d3d76a4329dffabc3bc5f43160bdf588fa4d53f4aaed0af",
-      "reason": "整合桌面项目资料库及登录后模型设置菜单，保留夜航原生交互。"
+      "sha256": "c0a32e15031986e0f17b4a22c36c4e293949b71a4eff0de5bd715e284370ca7a",
+      "reason": "整合桌面项目资料库及登录后模型设置菜单，保留夜航原生交互。接入同版交付判断、必改返工或可逆的版本历史。"
     },
     "apps/workbench-preview/nightflight/src/components/LogBar.tsx": {
       "sha256": "8a9a79637a45c16ac9da46e83b95d2b8621a853570ee05c14de9894bbe709d95",
       "reason": "顶部黑屏默认仅显示带语义符号的业务进度，展开后支持一键切换含 API 明细视图。"
     },
     "apps/workbench-preview/nightflight/src/components/StartScreen.tsx": {
-      "sha256": "8618ad9fccac68b2916c65f6e3b2ff4b6912a04f5fddeb7088efed962d81feac",
-      "reason": "支持同版逐页稿、材料交接与客户页序的排版及查看。全自动说明按载体核验推荐图稿，兼容独立海报的文字排序规则。"
+      "sha256": "c87a068622466c4aafff0316f9c0990eea50cca896891a24400bbc8c54ff5db1",
+      "reason": "接入独立脑暴入口、创意会话或本机模型适配器，保留提案模式与原始导入身份。"
     },
     "apps/workbench-preview/nightflight/src/components/TopBar.tsx": {
-      "sha256": "c0a8d676b60a1d7a383428317eeede0e1f2f271b71b262fa8452c4e4a039c7ba",
-      "reason": "整合桌面项目资料库及登录后模型设置菜单，保留夜航原生交互。"
+      "sha256": "9718ae53c6256056716b4f91e662c383041b7ca14ce97bb140cd7863af8fd713",
+      "reason": "接入独立脑暴入口、创意会话或本机模型适配器，保留提案模式与原始导入身份。"
     },
     "apps/workbench-preview/nightflight/src/components/Workspace.tsx": {
-      "sha256": "9de6d531d848945ff85b4adb4b40839291ca989cc28308da031b0f02efe33275",
-      "reason": "四栏工作区支持延展与样机交付物计数，保持主视觉缩略图区纯净。"
+      "sha256": "c72f046818a13bc8c41d61ca6f1fe86e96821923b2ffa2b6a05002271965919b",
+      "reason": "四栏工作区支持延展与样机交付物计数，保持主视觉缩略图区纯净。接入同版交付判断、必改返工或可逆的版本历史。"
     },
     "apps/workbench-preview/nightflight/src/data/project.ts": {
       "sha256": "60228d35b264dc7931e60a0e00b060574f09c5ad40340ab4956e8a6763d65d8f",
@@ -2369,6 +2369,10 @@
     "apps/workbench-preview/src/proposal/deck-studio/export.ts": {
       "sha256": "918e0486d5b45e59b6090cecff31ab275334f52028cbbea9a22c6ba90d6a0b0d",
       "reason": "精修版导出时清理幻灯片原生形状的默认投影。"
+    },
+    "apps/workbench-preview/nightflight/src/styles/library.css": {
+      "reason": "接入同版交付判断、必改返工或可逆的版本历史。",
+      "sha256": "16d5c2c50cfcbbdc9988a6141179b74035d6feb2dc7401202d63ce4a3de1059e"
     }
   },
   "nightflightArchive": {

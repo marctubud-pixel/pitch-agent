@@ -24,11 +24,13 @@ export function StartScreen({
   initialOutline,
   projects,
   onSubmit,
+  onBrainstorm,
 }: {
   initialBrief: string;
   initialFiles: File[];
   initialOutline: OutlineSelection;
   projects: Summary[];
+  onBrainstorm?: (brief: string, files: File[], outline: OutlineSelection) => void;
   onSubmit: (brief: string, files: File[], outline: OutlineSelection) => void;
 }) {
   const [brief, setBrief] = useState(initialBrief);
@@ -92,6 +94,8 @@ export function StartScreen({
             上传 Brief
           </button>
           <AttachButton projects={projects} inputId="start-refs" label="参考资料" drop="down" onAdd={add} />
+          {onBrainstorm && <button type="button" className="btn"
+            onClick={() => onBrainstorm(brief, files, outline)}>创意脑暴</button>}
           <button type="button" className="link-btn" onClick={() => setBrief(EXAMPLE_BRIEF)}>
             填入示例
           </button>

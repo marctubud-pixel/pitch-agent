@@ -1,3 +1,4 @@
+import {recommendScenes} from '../../shared/nightflight-scenes.mjs';
 import {confirmsInnerPackets} from './packaging-quantity.mjs';
 import {independentCalls,invalidOutput} from './call-checkpoints.mjs';
 import {visualElements} from './visual-references.mjs';
@@ -803,6 +804,10 @@ export async function fastReviewVisualBatch({call, direction, images, context, p
     hardIssues: { type: 'array', items: text },
     summary: text,
   });
+  if (![2,3].includes(images.length) || !images.every(hasHash) ||
+      new Set(images.map(image=>image.sha256)).size!==images.length) {
+    throw Error('快速选图需要同方向两至三张不同的候选原图及指纹。');
+  }
   const reads = await independentCalls(images, async (image, index) => {
     const result = await call([
       '客观核读这张主视觉候选图（零主观夸赞），逐项检查 4 条比稿硬伤清单：',
@@ -811,12 +816,19 @@ export async function fastReviewVisualBatch({call, direction, images, context, p
       '3) physicalGlitch：是否存在包装袋封口/拉链异常撕裂缺口、盒盖透视错位、瓶口带盖倾倒、手部畸形、液流悬浮或透视断裂等物理穿帮；',
       '4) quadrantAligned：画面风格与艺术媒介是否清晰符合指定方向/美学象限（' + (quadrant?.quadrant || '本方向既定风格') + '），而非退回普通平价大头贴棚拍；',
       posterSlogan ? '同时逐字核对主标题是否完整清晰呈现「' + posterSlogan + '」（headlineAccurate）。' : '',
-      '将实际可见的硬伤逐条写入 hardIssues（无硬伤留空数组），visibleText 抄录画面主要文字，summary 一句话概述画面。',
+      '将实际可见的硬伤逐条写入 hardIssues（无硬伤留空数组）。visibleText 逐字抄录画面主标题及主要文字，保留标点，不要按定稿补字。summary 一句话概述画面。',
     ].filter(Boolean).join('\n'), [image], readSchema, {
       delegate: true, rules: [], assignment: '单图快速客观读图与四项硬伤检查',
       context: JSON.stringify({ direction, candidate: index + 1, posterSlogan: posterSlogan || '', quadrant }),
     });
-    return { candidate: index + 1, sha256: image.sha256, threadId: result.threadId, ...(result.parsedOutput || {}) };
+    const read=result?.parsedOutput;
+    if (typeof read?.visibleText!=='string' || !nonempty(read.summary) ||
+        !Array.isArray(read.hardIssues) || !read.hardIssues.every(nonempty) ||
+        !['headlineAccurate','bareProduct','garbledOrFakeSeal','physicalGlitch','quadrantAligned']
+          .every(key=>typeof read[key]==='boolean')) {
+      throw invalidOutput('「'+direction+'」第 '+(index+1)+' 稿的读图回执不完整。请逐项核对文字、商品、结构和指定风格，并列出实际硬伤。');
+    }
+    return {...read, candidate:index+1, sha256:image.sha256, ...auditIdentity(result)};
   });
 
   const pickSchema = mkObj({
@@ -828,49 +840,53 @@ export async function fastReviewVisualBatch({call, direction, images, context, p
   const pickResult = await call([
     '横向并排比较本方向「' + direction + '」的 ' + images.length + ' 张主视觉候选图及各自客观读图报告。',
     '优先选出零硬伤（无裸瓶/无标、无乱码/伪印章、无包装破口/拉链撕裂等物理穿帮、符合象限「' + (quadrant?.quadrant || '') + '」）且商业溢价审美、主标题可读性最高的一张作为 winner。包装袋口破损或结构穿帮的稿件必须排在完整稿件之后。',
-    '若候选图均有轻度瑕疵，选硬伤更少、最接近可进比稿 PPT 的一张作为 winner，并在 edit 写明后续微调建议。',
+    'ranking 按优先次序列出每张稿号各一次，winner 为首位。若均有硬伤，只提出优先修改顺序并在 edit 说明改法，本批不会自动采用。',
   ].join('\n'), images, pickSchema, {
     delegate: true, rules: [], assignment: '同方向主视觉快速并排选优',
     context: JSON.stringify({ direction, posterSlogan: posterSlogan || '', quadrant, reads, brief: typeof context === 'string' ? context.slice(0, 1200) : '' }),
   });
 
-  const pick = pickResult.parsedOutput || {};
-  const winnerIdx = Number.isInteger(pick.winner) && pick.winner >= 1 && pick.winner <= images.length ? pick.winner : 1;
-  const candidates = reads.map((r) => {
-    const issues = [...(Array.isArray(r.hardIssues) ? r.hardIssues.filter(Boolean) : [])];
-    if (r.bareProduct && !issues.some(s => /裸瓶|无标|品牌/.test(s))) issues.push('主体商品缺少清晰品牌标识（裸瓶/空白标）');
-    if (r.garbledOrFakeSeal && !issues.some(s => /乱码|错字|印章/.test(s))) issues.push('画面存在文字乱码或伪印章');
-    if (r.physicalGlitch && !issues.some(s => /穿帮|畸形|物理/.test(s))) issues.push('画面存在物理结构穿帮');
-    if (posterSlogan && r.headlineAccurate === false && !issues.some(s => /主标/.test(s))) issues.push('主标题未完整清晰呈现');
-    const isWinner = r.candidate === winnerIdx;
+  const selection=auditIdentity(pickResult);
+  const pick=pickResult.parsedOutput;
+  if (!Array.isArray(pick?.ranking) || pick.ranking.length!==images.length ||
+      !reads.every(read=>pick.ranking.includes(read.candidate)) || pick.winner!==pick.ranking[0] ||
+      !nonempty(pick.reason) || !nonempty(pick.edit)) {
+    throw invalidOutput('「'+direction+'」的并排选优须按序列全每张稿号各一次，首位与首选稿一致，并说明取舍和修改建议。');
+  }
+  const candidates=reads.map(r=>{
+    const issues=r.hardIssues.map(issue=>issue.trim());
+    if (r.bareProduct && !issues.some(s=>/裸瓶|无标|品牌/.test(s))) issues.push('主体商品缺少清晰品牌标识（裸瓶/空白标）');
+    if (r.garbledOrFakeSeal && !issues.some(s=>/乱码|错字|印章/.test(s))) issues.push('画面存在文字乱码或伪印章');
+    if (r.physicalGlitch && !issues.some(s=>/穿帮|畸形|物理/.test(s))) issues.push('画面存在物理结构穿帮');
+    if (quadrant?.quadrant && !r.quadrantAligned) issues.push('成图未符合指定风格「'+quadrant.quadrant+'」');
+    if (posterSlogan && (!r.headlineAccurate ||
+        !sloganParts(r.visibleText).text.includes(sloganParts(posterSlogan).text))) {
+      issues.push('主标题未完整清晰呈现定稿「'+posterSlogan+'」');
+    }
     return {
-      candidate: r.candidate,
-      priority: isWinner ? 1 : 2,
-      fastAuto: true,
-      blocked: issues.length > 0 && !isWinner,
-      selectionPolicy: POSTER_EVIDENCE_POLICY,
-      hardIssues: issues,
-      reason: isWinner ? (pick.reason || r.summary || '综合审美与清晰度最优') : (r.summary || '备选方案'),
-      edit: isWinner ? (pick.edit || (issues.length ? issues.join('；') : '无')) : '无',
-      research: '无',
-      blind: { sha256: r.sha256, words: r.visibleText || '', slogan: r.visibleText || '', summary: r.summary || '' },
-      scores: [],
-      mean: issues.length === 0 ? 4.5 : Math.max(2.5, 4.0 - issues.length * 0.5),
+      candidate:r.candidate, fastAuto:true, blocked:issues.length>0,
+      selectionPolicy:POSTER_EVIDENCE_POLICY, hardIssues:issues,
+      reason:issues.length ? issues.join('；') : r.summary,
+      edit:issues.length ? issues.join('；') : '无', research:'无',
+      blind:{sha256:r.sha256, words:r.visibleText, slogan:r.visibleText, summary:r.summary},
+      scores:[], mean:issues.length===0 ? 4.5 : Math.max(2.5,4.0-issues.length*0.5),
     };
   });
+  const ranked=pick.ranking.map(id=>candidates[id-1]).sort((a,b)=>Number(a.blocked)-Number(b.blocked));
+  ranked.forEach((candidate,index)=>{candidate.priority=index+1;});
+  const best=ranked.find(candidate=>!candidate.blocked);
+  if (best?.candidate===pick.winner) {
+    best.reason=pick.reason;
+    best.edit=pick.edit;
+  } else if (best) {
+    best.reason='第 '+pick.winner+' 稿有硬伤，按并排次序改选第 '+best.candidate+' 稿。'+best.reason;
+  }
   return {
-    direction,
-    packaging,
-    references: [],
-    mode: 'fast-auto',
-    quadrant,
-    ...(posterSlogan ? { posterSlogan } : {}),
-    selectionThread: pickResult.threadId,
-    blind: reads,
-    images: images.map(img => img.sha256),
-    candidates,
-    winner: winnerIdx,
-    ruling: { threadId: pickResult.threadId, reason: pick.reason || '' },
+    direction, packaging, references:[], mode:'fast-auto', quadrant,
+    ...(posterSlogan ? {posterSlogan} : {}),
+    selectionThread:selection.threadId, blind:reads, images:images.map(img=>img.sha256),
+    candidates, winner:best?.candidate,
+    ruling:{...selection, ...pick},
   };
 }
 
@@ -904,63 +920,74 @@ export function imageDimensionsFromBytes(bytes) {
 export function classifyVisualOutputKind({ project, packaging = false, poster = false } = {}) {
   const types = project?.briefScope?.types ?? project?.research?.carriers ?? [];
   if (packaging || types.includes('packaging')) return 'packaging';
-  const text = `${project?.title ?? ''}\n${project?.brief ?? ''}`;
-  if (types.includes('event') || /活动|发布会|快闪|市集|峰会|论坛|展览|音乐节|嘉年华|见面会|沙龙|打卡|周年庆|开业/u.test(text)) {
-    return 'event';
-  }
+  if (types.includes('event')) return 'event';
+  // “中秋活动 KV” is still a KV when the confirmed brief asks for a poster.
   if (poster || types.includes('kv') || types.includes('poster')) return 'kv';
-  return 'kv';
+  if (['packaging','kv','event'].includes(project?.proposalKind)) return project.proposalKind;
+  const text = [project?.title,project?.brief].join(' ');
+  return /活动|发布会|快闪|市集|峰会|论坛|展览|音乐节|嘉年华|见面会|沙龙|打卡|周年庆|开业/u.test(text)?'event':'kv';
 }
 
-export function derivativeSpecsForDirection({ outputKind, mainFormat = 'portrait', direction, slogan, brief = '', directionIndex = 0 }) {
-  const idx = Math.abs(Number(directionIndex) || 0);
-  const cleanSlogan = (slogan || direction || '').trim();
-  if (outputKind === 'packaging') {
-    const lifestyleScenes = [
-      '真实自然光居家生活场景中，一位气质清新的年轻消费者面带自然微笑双手捧握/手持附件中的本案产品包装（包装正面完整清晰直面镜头，品牌字标与核心信息一目了然），画面自然融入目标使用对象或使用环境，呈现温暖高级的品牌生活杂志摄影质感',
-      '温暖晨光生活空间中，一位年轻用户正在自然使用/开启附件中的本案产品包装（一手稳稳托举包装袋/盒使正面主视觉完整面向镜头，另一手自然演示取用/倒出或互动动作），真实皮肤与材质质感，高端商业生活摄影',
-      '柔和窗光室内木桌旁，一位年轻目标用户亲近自然地怀抱/手持附件中的本案产品包装并呈现真实日常使用陪伴感，包装正面图案、中文品牌名与配色100%清晰可读，高级生活方式商业人像摄影',
-    ];
-    const mockupScenes = [
-      {
-        label: '商场大屏与终端样机',
-        subject: '现代高端购物中心中庭 LED 大屏与精品门店陈列台实景',
-        prompt: '将附件中的本案包装主视觉真实置入现代高端购物中心中庭/品牌快闪区实景样机中（大幅高清室内广告屏展示本案产品主视觉，前方精品陈列台摆放同款实体包装，带真实环境光影、玻璃反光与自然景深）。100%保持附件原包装正面图案、中文字标与配色一致，横版 3:2 商业实拍样机，单帧画面，严禁拼图、水印或无关乱码。',
-      },
-      {
-        label: '地铁灯箱样机',
-        subject: '现代地铁站通道大型背光灯箱实景广告',
-        prompt: '将附件中的本案包装主视觉真实置入现代都市地铁站通道大型背光灯箱广告位实景样机中（整洁高级的现代地铁长廊、真实玻璃罩微反光、流动环境景深与建筑线条）。100%保持附件原包装画面、中文品牌字标与色调完整清晰不变，横版 3:2 商业实拍样机，单帧画面，严禁拼图或无关乱码。',
-      },
-      {
-        label: '手机屏幕样机',
-        subject: '手持智能手机浏览品牌社媒种草与电商主图实景',
-        prompt: '将附件中的本案包装主视觉真实置入年轻用户手持无边框智能手机的实景样机中（现代极简咖啡馆或阳光木桌自然环境，手机高清屏幕正在展示本案包装新品主视觉宣传页，画面清晰锐利、自然手部握持与浅景深）。100%保持附件原包装画面与中文字标清晰可读，横版 3:2 商业实拍样机，单帧画面，严禁拼图或乱码。',
-      },
-    ];
-    const mockup = mockupScenes[idx % mockupScenes.length];
-    return [
-      {
-        role: 'extension',
-        suffix: 'ext',
-        format: 'portrait',
-        imageSize: '1024x1536',
-        label: '模特手持与使用延展',
-        subject: '人物模特手持与使用产品生活场景',
-        prompt: `基于附件中的本案包装定稿，生成一张「人物模特手持或使用该产品」的真实生活场景延展图。${lifestyleScenes[idx % lifestyleScenes.length]}。100%严格沿用附件原图的包装形态、品牌字标、色彩体系、主视觉图案与文字版式，不得擅自篡改品牌名或包装结构；单帧 2:3 竖版构图，自然真实摄影光影，严禁分屏拼图、多手畸形、乱码英文或无关品牌。方向参考：「${cleanSlogan}」。`,
-      },
-      {
-        role: 'mockup',
-        suffix: 'mockup',
-        format: 'landscape',
-        imageSize: '1536x1024',
-        label: mockup.label,
-        subject: mockup.subject,
-        prompt: mockup.prompt,
-      },
-    ];
-  }
+const placement={
+  phone:['手机开屏','智能手机应用启动的一刻，用单一开屏展示整张画面，保持小屏主标清晰。'],
+  metro:['地铁灯箱','地铁换乘通道侧墙的灯箱，透视线沿通道延伸，轻微玻璃反光，模拟通勤时快速扫读。'],
+  elevator:['电梯广告','写字楼等候区，电梯门侧眼平的竖向广告位，表现站立距离下的标题与产品辨识度。'],
+  mall:['商场大屏','商业中庭挑空空间的主屏，保留扶梯与楼层栏杆为尺度参照，考察跨层视距下的第一眼。'],
+  outdoor:['户外大屏','城市街角建筑立面的大屏，日光下从对街可辨认核心形象，保留环境比例。'],
+  station:['火车站候车厅','铁路候车大厅，高窗、座椅和行李箱形成出发氛围，海报安装在检票区旁的独立广告位。'],
+  airport:['机场出发厅','机场航站楼的出发层，登机廊桥与落地窗可辨，海报安装在安检后主通道的独立广告位。'],
+  bus:['公交站牌','街边公交候车亭的玻璃背光广告位，保留路沿和等车长椅，画面避开线路信息区。'],
+  rail:['高铁站台','高铁站台有列车与雨棚，海报位于站台安全区内的独立广告牌，绝不遮挡引导与安全标识。'],
+  studio:['桌面展架','店内柜台桌面立式展架，真实桌面光影，近看关键信息。'],
+  carry:['手提展示','人物行走时提着本案包装，正面朝镜头。无提手时用手托住底部，禁止编造提手或额外包装。'],
+  use:['日常取用','人物在真实使用环境里拿起本案包装，展示手部与产品的自然关系。仅呈现已核实的使用动作。'],
+  shelf:['零售货架','本品对应线下门店的视平线货架上，同款实物包装成组陈列，邻近同类商品虚化，展示真实陈列识别度。'],
+  store:['便利店陈列','便利店货架端部，本品实物与相邻同类商品自然排布，用过道纵深体现选购距离。'],
+  cooler:['便利店冷藏柜','便利店饮品冷藏柜中层陈列多件实物，金属层架、柜门反光与冷白照明可辨，包装正面不受遮挡。'],
+  gifting:['节日赠礼','在门前见面时递出本案实物包装，交接动作自然，不遮挡原包装正面。'],
+  gift:['精装礼盒','完整礼盒置于素雅礼赠桌面，展示盒面与真实侧边材料关系，避免未经确认的内部结构。'],
+};
 
+function sceneSpec(plan,scene,slogan){
+  const [label,subject]=placement[scene];
+  const format='横版 3:2 单帧商业摄影，保留真实场景光影和透视，避免拼贴、水印和额外品牌字样。';
+  return {
+    role:'mockup',suffix:'mockup',format:'landscape',imageSize:'1536x1024',
+    scene,sceneProfile:plan.profile,label:label+'样机',subject,
+    prompt:'以附件主视觉在指定媒介的投放为主体。'+subject+
+      '画面完整呈现原海报，保留原图主体、配色、版式比例和已定文字'+(slogan?'「'+slogan+'」':'')+'。'+format,
+  };
+}
+
+function packagingDerivatives(plan,scene,brief){
+  const person=/年轻|白领|青年|大学生|Z世代|新生代/iu.test(brief)||plan.profile==='youth'?'年轻成年用户':
+    /银发|老年|长者/u.test(brief)?'年长用户':'成年用户';
+  const kind=plan.profile==='beverage'?'饮品':'商品';
+  const preserve='保留附件中'+kind+'包装本体、实际容器、比例、正面图形、品牌字标和原有文字。不要更换结构、添加卖点或把包装印成宣传画。单帧商业摄影，环境光影自然。';
+  const subjectFor=id=>placement[id][1].replace('人物',person);
+  const specs=[];
+  const lifestyle=['use','carry'].find(id=>id!==scene && plan.available.includes(id));
+  if (lifestyle) {
+    const subject=subjectFor(lifestyle);
+    specs.push({
+      role:'extension',suffix:'ext',format:'portrait',imageSize:'1024x1536',
+      scene:lifestyle,sceneProfile:plan.profile,label:'模特手持与使用延展',subject,
+      prompt:'展示人物模特手持或使用该产品的实际比例，竖版 2:3。'+subject+preserve,
+    });
+  }
+  if (scene) {
+    const subject=subjectFor(scene);
+    specs.push({
+      ...sceneSpec(plan,scene),subject,
+      prompt:'附件中的'+kind+'实物包装是画面主体。'+subject+preserve+'横版 3:2。',
+    });
+  }
+  return specs;
+}
+
+export function derivativeSpecsForDirection({outputKind,mainFormat='portrait',direction,slogan,brief='',title='',directionIndex=0}){
+  const idx=Math.abs(Math.trunc(Number(directionIndex)||0));
+  const cleanSlogan=(slogan || direction || '').trim();
   if (outputKind === 'event') {
     const requestedItems = [];
     for (const [pattern, name] of [
@@ -1021,46 +1048,17 @@ export function derivativeSpecsForDirection({ outputKind, mainFormat = 'portrait
     ];
   }
 
-  // Default: Brand / Product KV — extend to the opposite orientation (portrait <-> landscape) + real media mockup
-  const extIsLandscape = mainFormat !== 'landscape';
-  const kvMockups = [
-    {
-      label: '地铁灯箱样机',
-      subject: '现代地铁站通道大型灯箱实景广告',
-      prompt: `将附件中的本案主视觉海报真实置入现代都市地铁站通道大型背光灯箱广告位实景样机中（整洁现代的地铁通道建筑透视、灯箱玻璃轻微环境反光与自然景深）。100%保持附件原海报画面构图、配色、产品主体与中文主标「${cleanSlogan}」完整清晰不变，横版 3:2 商业实拍样机，单帧画面，严禁拼图或水印。`,
-    },
-    {
-      label: '商场与户外大屏样机',
-      subject: '现代高端购物中心中庭巨幕或城市户外大屏实景',
-      prompt: `将附件中的本案主视觉海报真实置入现代高端购物中心中庭高清巨幕大屏（或城市核心商业街户外大屏）实景样机中（高级建筑空间纵深、真实灯光与自然环境氛围）。100%保持附件原海报画面、品牌元素与中文主标「${cleanSlogan}」完整清晰不变，横版 3:2 商业实拍样机，单帧画面，严禁拼图或水印。`,
-    },
-    {
-      label: '手机屏幕样机',
-      subject: '手持智能手机查看品牌开屏与社媒推广海报实景',
-      prompt: `将附件中的本案主视觉海报真实置入年轻用户手持无边框智能手机的实景样机中（自然光现代桌面或户外咖啡馆背景，手机全屏清晰展示本案开屏/社媒海报，真实手部质感与浅景深）。100%保持附件原海报画面、产品主体与中文主标「${cleanSlogan}」完整清晰不变，横版 3:2 商业实拍样机，单帧画面，严禁拼图或水印。`,
-    },
-  ];
-  const mockup = kvMockups[idx % kvMockups.length];
-  return [
-    {
-      role: 'extension',
-      suffix: 'ext',
-      format: extIsLandscape ? 'landscape' : 'portrait',
-      imageSize: extIsLandscape ? '1536x1024' : '1024x1536',
-      label: extIsLandscape ? '横版 KV 延展' : '竖版 KV 延展',
-      subject: extIsLandscape ? '横版 3:2 宽幅 KV 延展版式' : '竖版 2:3 移动端 KV 延展版式',
-      prompt: extIsLandscape
-        ? `基于附件中的本案竖版主视觉 KV 定稿，重新构图延展为一张完整的「3:2 横版 KV 延展海报」（适用于户外横幅大屏、网站 Banner 与门店横版灯箱）。100%沿用附件原图的品牌视觉基因、核心产品/主体、色调光影、字体气质与中文主标「${cleanSlogan}」，采用左右或黄金分割的舒展横版版式重排，画面干净高级、无拉伸变形、无多余留白黑边，单帧 3:2 横版构图，严禁拼图或乱码。`
-        : `基于附件中的本案横版主视觉 KV 定稿，重新构图延展为一张完整的「2:3 竖版 KV 延展海报」（适用于手机开屏、社交媒体与电梯竖屏）。100%沿用附件原图的品牌视觉基因、核心产品/主体、色调光影、字体气质与中文主标「${cleanSlogan}」，采用上下层次分明的竖版版式重排，画面干净高级、无裁剪残缺，单帧 2:3 竖版构图，严禁拼图或乱码。`,
-    },
-    {
-      role: 'mockup',
-      suffix: 'mockup',
-      format: 'landscape',
-      imageSize: '1536x1024',
-      label: mockup.label,
-      subject: mockup.subject,
-      prompt: mockup.prompt,
-    },
-  ];
+  const plan=recommendScenes({target:outputKind,brief,title,idea:direction});
+  const scene=plan.recommended[idx % plan.recommended.length];
+  if(outputKind==='packaging') return packagingDerivatives(plan,scene,brief);
+  const wide=mainFormat!=='landscape';
+  const frame=wide?'3:2 横版':'2:3 竖版';
+  const extension={
+    role:'extension',suffix:'ext',format:wide?'landscape':'portrait',imageSize:wide?'1536x1024':'1024x1536',
+    label:wide?'横版 KV 延展':'竖版 KV 延展',subject:frame+' KV 延展版式',
+    prompt:'将附件中的主视觉 KV 重新构图为单帧'+frame+'海报。保留原品牌、主角、色调、字形与中文主标「'+cleanSlogan+'」。'+
+      (wide?'横向重排画面，保留主视觉与文字的呼吸空间。':'上下分层组织，主标与产品完整可读。')+
+      '严禁拉伸、拼图、截断文字或编造内容。',
+  };
+  return scene?[extension,sceneSpec(plan,scene,cleanSlogan)]:[extension];
 }

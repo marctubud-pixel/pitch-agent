@@ -478,9 +478,9 @@ export function deriveChatMessages(p: Project): ChatMilestoneMessage[] {
       id: 'm-done',
       from: 'bot',
       kind: 'done',
-      text: `提案做完了。${finalNote} 看完哪里要改，直接在这里告诉我。`,
+      text: p.delivery && !p.delivery.cleared ? p.delivery.reason : `提案做完了。${finalNote} 看完哪里要改，直接在这里告诉我。`,
       links: [
-        { stage: 'final', label: '终稿与终审记录' },
+        { stage: 'final', label: p.delivery && !p.delivery.cleared ? '查看待核稿' : '终稿与终审记录' },
         ...(visualMains.length ? [{ stage: 'visual' as StageId, label: '查看主视觉' }] : []),
       ],
     });

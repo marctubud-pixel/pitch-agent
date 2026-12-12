@@ -15,6 +15,7 @@ import {
 import { createNightflight } from './service.mjs';
 import { fastReviewReferencePlan } from './visual-references.mjs';
 import { fastReviewVisualBatch } from './visual-batch.mjs';
+import { readReviewIssues, finalDecision } from './final-review.mjs';
 import { engineCopyHandoffReady, engineCopyProtocol, runCopyReview } from './copy-review.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -176,7 +177,7 @@ test('Plan Z visual fast gate & 2-step batch selection use 1+3 calls and catch b
       if (imgs.length === 1) {
         const isBare = imgs[0].sha256.startsWith('a');
         return {
-          threadId: 'read-' + batchCalls,
+          model: 'fixture', threadId: 'read-' + batchCalls,
           parsedOutput: {
             visibleText: '28度纯粮酿，瓶子敢透明',
             headlineAccurate: true,
@@ -190,7 +191,7 @@ test('Plan Z visual fast gate & 2-step batch selection use 1+3 calls and catch b
         };
       }
       return {
-        threadId: 'pick-1',
+        model: 'fixture', threadId: 'pick-1',
         parsedOutput: { winner: 2, ranking: [2, 1], reason: '第2稿酒标清晰无裸瓶硬伤', edit: '无' },
       };
     },
@@ -213,7 +214,9 @@ test('Plan Z visual fast gate & 2-step batch selection use 1+3 calls and catch b
   assert.equal(review.candidates[1].hardIssues.length, 0);
 });
 
-test('auto mode runs end-to-end brief -> research (3 macro dims) -> strategy -> copy -> visual (auto-adopt 3 dirs) -> layout -> final -> done without stopping', async (t) => {
+for (const allBlocked of [false, true]) test(allBlocked
+  ? 'auto stops for a direction with no eligible artwork before layout'
+  : 'auto reaches delivery when all three directions have eligible artwork', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'nightflight-auto-e2e-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const visited = [];
@@ -289,13 +292,13 @@ test('auto mode runs end-to-end brief -> research (3 macro dims) -> strategy -> 
           for (const cand of [1, 2]) {
             const name = `v-${idx + 1}-${cand}.png`;
             await writeFile(join(dir, name), Buffer.from(`fake-png-${idx}-${cand}`));
-            // Intentionally make direction 3 have no `recommended: true` to prove auto-fallback adoption!
+            const blocked = idx === 2 && (cand === 1 || allBlocked);
             artifacts.push({
               kind: 'image', name,
               visual: {
                 role: 'main', fastAuto: true, direction: d, candidate: cand,
-                recommended: idx < 2 && cand === 1,
-                hardIssues: idx === 2 ? (cand === 1 ? ['裸瓶', '乱码'] : ['轻微标点瑕疵']) : [],
+                recommended: !blocked && cand === (idx === 2 ? 2 : 1), blocked, priority: cand,
+                hardIssues: blocked ? ['主标题错字'] : [],
                 mean: cand === 1 ? 4.5 : 4.0, reason: 'ok',
               },
             });
@@ -352,25 +355,108 @@ test('auto mode runs end-to-end brief -> research (3 macro dims) -> strategy -> 
     if (current.status === 'done' || current.status === 'failed' || current.status === 'waiting') break;
     await new Promise((r) => setTimeout(r, 25));
   }
+  if (allBlocked) {
+    assert.equal(current.status, 'waiting', current.error);
+    assert.equal(current.stage, 'visual');
+    assert.ok(!current.visualAdoption);
+    assert.deepEqual(visited, ['brief', 'research', 'strategy', 'copy', 'visual']);
+    return;
+  }
   assert.equal(current.status, 'done', 'unexpected status: ' + current.status + ' stage=' + current.stage + ' err=' + current.error);
   assert.deepEqual(visited, ['brief', 'research', 'strategy', 'copy', 'visual', 'layout', 'final']);
   assert.equal(current.visualAdoption.artifacts.length, 3);
-  assert.ok(current.visualAdoption.autoFallbackNotes?.length === 1);
+  assert.equal(current.visualAdoption.autoFallbackNotes, undefined);
 });
 
-test('pickAutoVisualAdoption prefers recommended and falls back to fewest hardIssues', () => {
-  const res = pickAutoVisualAdoption({
-    mode: 'auto',
-    directions: ['A', 'B'],
-    artifacts: [
-      { stage: 'visual', name: 'a1.png', storageKey: 'k-a1', visual: { candidate: 1, direction: 'A', recommended: true } },
-      { stage: 'visual', name: 'b1.png', storageKey: 'k-b1', visual: { candidate: 1, direction: 'B', recommended: false, hardIssues: ['裸瓶', '乱码'] } },
-      { stage: 'visual', name: 'b2.png', storageKey: 'k-b2', visual: { candidate: 2, direction: 'B', recommended: false, hardIssues: ['轻微标点'] } },
-    ],
+test('automatic adoption never takes a damaged recommendation or a least-bad direction', () => {
+  const entry=(candidate, extra={})=>({
+    stage:'visual', kind:'image', storageKey:'image-'+candidate,
+    visual:{direction:'A', role:'main', fastAuto:true, candidate, priority:candidate,
+      recommended:candidate===1, hardIssues:[], blocked:false, ...extra},
   });
-  assert.deepEqual(res.artifacts, ['k-a1', 'k-b2']);
-  assert.equal(res.autoFallbackNotes.length, 1);
-  assert.match(res.autoFallbackNotes[0], /b2\.png/);
+  const select=(...artifacts)=>pickAutoVisualAdoption({mode:'auto', directions:['A'], artifacts});
+  const bad=entry(1,{hardIssues:['主标乱码']});
+  assert.deepEqual(select(bad,entry(2)).artifacts,['image-2']);
+  assert.equal(select(bad,entry(2,{blocked:true})),null);
+  assert.equal(select(entry(1,{selectionHold:'待复查'}),entry(2,{hardIssues:undefined})),null);
+  assert.equal(select(entry(1,{blocked:undefined})),null);
+  assert.equal(select(entry(1,{blocked:true}),entry(2,{hardIssues:['错别字']})),null);
+});
+
+const fastRead = {visibleText:'开门，春天来了', headlineAccurate:true, bareProduct:false,
+  garbledOrFakeSeal:false, physicalGlitch:false, quadrantAligned:true, hardIssues:[], summary:'标题清楚'};
+const fastPick = {winner:1, ranking:[1,3,2], reason:'第一稿构图更好', edit:'无'};
+function compareFast(overrides, pick=fastPick, posterSlogan=fastRead.visibleText) {
+  return fastReviewVisualBatch({
+    direction:'春天',posterSlogan,quadrant:{quadrant:'剪纸'},
+    images:[1,2,3].map(n=>({sha256:String(n).repeat(64)})),
+    call:async(_,imgs)=>{
+      const id=imgs.length===1?Number(imgs[0].sha256[0]):0;
+      return {model:'fixture',threadId:'request-'+id,parsedOutput:id?{...fastRead,...overrides[id-1]}:pick};
+    },
+  });
+}
+
+test('fast comparison respects the read even when the model prefers a wrong title, fake seal or other defect',async()=>{
+  for (const defect of [{hardIssues:['封口破损']},{garbledOrFakeSeal:true},{physicalGlitch:true},
+    {bareProduct:true},{headlineAccurate:false},{visibleText:'开门，夏天来了'},{quadrantAligned:false}]) {
+    const review=await compareFast([defect]);
+    assert.equal(review.winner,3);
+    assert.equal(review.candidates[0].blocked,true);
+    assert.ok(review.candidates[0].hardIssues.length);
+    assert.doesNotMatch(review.candidates[2].reason,/第一稿构图更好/);
+    assert.equal(review.candidates[2].priority,1);
+  }
+  const empty=await compareFast([{headlineAccurate:false},{visibleText:''},{hardIssues:['包装穿帮']}]);
+  assert.equal(empty.winner,undefined);
+  assert.ok(empty.candidates.every(c=>c.blocked));
+  const wrapped=await compareFast([{visibleText:'开门，\n春天来了\n新品上市'}]);
+  assert.equal(wrapped.winner,1);
+  assert.equal((await compareFast([{visibleText:'品牌名',headlineAccurate:false}],fastPick,'')).winner,1);
+});
+
+test('fast comparison rejects malformed single reads and untrustworthy rankings',async()=>{
+  for(const defect of [{hardIssues:null},{summary:''},{headlineAccurate:'true'},{garbledOrFakeSeal:undefined}])
+    await assert.rejects(compareFast([defect]),{code:'INVALID_STAGE_OUTPUT'});
+  for(const pick of [{},{...fastPick,winner:10},{...fastPick,ranking:[1,1,2]},{...fastPick,reason:''}])
+    await assert.rejects(compareFast([],pick),{code:'INVALID_STAGE_OUTPUT'});
+});
+
+const finalIssue={page:2,level:'P0',impact:'proposal',problem:'海报主标错字',evidence:'右上角主标错字',change:'重画海报',
+  operation:'hold',target:'visual',from:'',to:'',quote:''};
+const receipt={round:1,role:'craft',pages:[1,2],model:'fixture',completionId:'read-1',inputSha256:'a'.repeat(64)};
+
+test('fast and strict audits reject missing, malformed or out-of-scope findings rather than treating them as no issues',()=>{
+  for(const issues of [null,{},undefined,[{...finalIssue,page:9}], [null],[{...finalIssue,problem:' '}],
+    [{...finalIssue,level:'P9'}],[{...finalIssue,operation:'unknown'}],[{...finalIssue,target:'missing'}]]) {
+    assert.throws(()=>readReviewIssues({issues},[1,2],'craft'),{code:'INVALID_STAGE_OUTPUT'});
+  }
+  assert.deepEqual(readReviewIssues({issues:[]},[1,2],'craft'),[]);
+});
+
+test('fast and strict delivery require complete receipts, route P0 upstream and allow P1',()=>{
+  const decide=(pending,receipts=[receipt],fast=true,changedPages=[])=>finalDecision({
+    pages:[1,2],pending,receipts,fast,changedPages,readyReason:'全部已读',
+  });
+  for(const bad of [[],[{...receipt,pages:[1]}],[{...receipt,truncated:true}],[{...receipt,completionId:''}]])
+    assert.throws(()=>decide([],bad),{code:'INVALID_STAGE_OUTPUT'});
+  assert.throws(()=>decide([],[receipt],false),{code:'INVALID_STAGE_OUTPUT'});
+  assert.throws(()=>decide([],[receipt],true,[2]),{code:'INVALID_STAGE_OUTPUT'});
+  const strict=['logic','copy','craft'].map(role=>({...receipt,role}));
+  assert.throws(()=>decide([],strict,false),{code:'INVALID_STAGE_OUTPUT'});
+  strict.push({...receipt,round:2,role:'overview'},{...receipt,round:2});
+  for(const fast of [false,true]){
+    const slips=fast?[receipt]:strict;
+    const accepted=decide([{...finalIssue,level:'P1'}],slips,fast);
+    assert.equal(accepted.auditComplete,true);
+    assert.equal(accepted.outcome,'ready');
+    const rejected=decide([finalIssue,{...finalIssue,page:1,target:'layout'}],slips,fast);
+    assert.equal(rejected.outcome,'blocked');
+    assert.equal(rejected.auditComplete,true);
+    assert.deepEqual(rejected.blockingPages,[1,2]);
+    assert.equal(rejected.returnStage,'visual');
+    assert.match(rejected.reason,/主标错字/);
+  }
 });
 
 test('writeManuscript in auto mode normalizes prefix/count nitpicks and preserves compare quotes', async (t) => {

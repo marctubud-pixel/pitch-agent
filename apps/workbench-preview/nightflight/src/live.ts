@@ -19,6 +19,7 @@ export interface Artifact extends Asset {
   visual?: {
     direction: string;
     candidate?: number; mean?: number; recommended?: boolean; blocked?: boolean; reason?: string;
+    fastAuto?: boolean;
     selectionPolicy?: 'poster-evidence'; hardIssues?: string[]; selectionHold?: string;
     scores?: {role:string; score:number; reason:string}[];
     blind?: BlindReading; edit?: string; research?: string; references?: string[];
@@ -173,7 +174,9 @@ export interface ResearchGap {kind:string;chapter:string;message:string;findingR
 type RefinedReview = {
   protocol: 'case-b-1.2.0';
   reason: string;
-  rounds: 2 | 3;
+  rounds: 1 | 2 | 3;
+  auditComplete?: boolean;
+  blockingPages?: number[];
   changed: number;
   pptx: string;
   originalPptx: string;
@@ -183,17 +186,20 @@ type RefinedReview = {
 
 export type DeckStyle = 'bento' | 'editorial' | 'consulting';
 export interface Project extends Summary {
+  proposalKind?: 'kv' | 'packaging';
   briefScope?: {status: 'accepted' | 'unclear' | 'unsupported'; types: string[]; reason: string};
   finalReturn?:{returnStage:StageId;reason:string};
+  delivery?: {state:'draft'|'blocked'|'review'|'ready'|'accepted'|'stale'|'unverified'; reason:string; cleared:boolean};
   finalReview?: RefinedReview | {outcome: 'pass' | 'return'; reason: string};
   deckStyle?: DeckStyle;
   canSwitchDeckStyle?: boolean;
+  awaitingLayoutReview?: boolean;
   revision: number;
   mode: Mode;
   brief: string;
   events: { stage: StageId; text: string; at: string }[];
   artifacts: Artifact[];
-  versions?: { at: string; stage: StageId; artifacts: Artifact[]; research?: Project['research'] }[];
+  versions?: { at: string; restoreLabel?: string; restoreId?: string; restoreUnavailable?: string; stage: StageId; artifacts: Artifact[]; research?: Project['research'] }[];
   canRequestStrategy?: boolean;
   canWriteManuscript?: boolean;
   canRenderManuscript?: boolean;
@@ -222,12 +228,12 @@ export interface Project extends Summary {
   directions: string[];
   choice?: string;
   error?: string;
-  attachments?: Asset[];
+  attachments?: (Asset & {visualOnly?: boolean})[];
   feedback?: { text: string; at: string }[];
 }
-export type Action = 'confirm_brief' | 'message' | 'choice' | 'retry' | 'adopt' | 'render_manuscript' | 'research_again' | 'research_continue' | 'research_digest' | 'accept_final' | 'deck_style';
+export type Action = 'restore_version' | 'confirm_brief' | 'message' | 'choice' | 'retry' | 'adopt' | 'render_manuscript' | 'research_again' | 'research_continue' | 'research_digest' | 'accept_final' | 'deck_style' | 'review_direction';
 const statusName = { running: '进行中', waiting: '等你决定', failed: '已中断', done: '已完成' };
-type ResearchStatus = Summary & Partial<Pick<Project, 'mode' | 'briefScope' | 'research' | 'researchFollowup' | 'canRequestStrategy' | 'layoutDraftOnly' | 'layoutMaterialsOnly'>>;
+type ResearchStatus = Summary & Partial<Pick<Project, 'delivery' | 'mode' | 'briefScope' | 'research' | 'researchFollowup' | 'canRequestStrategy' | 'layoutDraftOnly' | 'layoutMaterialsOnly'>>;
 export const researchQuestion = (p: ResearchStatus) =>
   p.stage === 'research' &&
   p.status === 'waiting' &&
@@ -241,7 +247,12 @@ export function briefNeedsClarification(p: ResearchStatus) {
   return p.stage === 'brief' && p.status === 'waiting' &&
     (p.briefScope?.status === 'unclear' || p.briefScope?.status === 'unsupported');
 }
+export const deliveryLabel = (p: ResearchStatus) => p.delivery ? ({
+  ready:'终审通过', accepted:'已验收', blocked:'必改项待处理', review:'待你验收',
+  stale:'文件待核对', unverified:'待重新核验', draft:'未完成终审',
+})[p.delivery.state] : '';
 export const projectStatus = (p: ResearchStatus) => {
+  if (p.stage==='final' && ['done','waiting'].includes(p.status)) return deliveryLabel(p) || (p.status==='done'?'已生成':statusName[p.status]);
   if (p.stage === 'layout' && p.layoutDraftOnly && p.status === 'waiting') return p.layoutMaterialsOnly ? '材料包已就绪' : '逐页稿已就绪';
   if (briefNeedsClarification(p)) return p.briefScope?.status === 'unsupported' ? '委托超出范围' : '委托内容待明确';
   if (researchQuestion(p)) return '等待你的判断';
@@ -267,12 +278,12 @@ export function phase(p: Project, s: StageId) {
 export const stageLabel = (p: Project, s: StageId) =>
   s === p.stage ? projectStatus(p) : phase(p, s) === 'done' ? '已完成' : '未开始';
 export const endpoint = (id: string) => '/api/projects/' + encodeURIComponent(id);
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const r = await fetch(
     path,
     body === undefined
-      ? { cache: 'no-store' }
-      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      ? { cache: 'no-store', signal }
+      : { signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
   );
   const data = await r.json().catch(() => ({ error: '本地服务未返回项目数据' }));
   if (!r.ok || data.error)
