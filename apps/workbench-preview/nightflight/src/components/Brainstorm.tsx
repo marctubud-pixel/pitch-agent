@@ -422,7 +422,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
           <div className="bs-director-option">
             <label className="bs-row">
               <input type="checkbox" checked={director} aria-describedby="bs-director-hint" onChange={e=>setDirector(e.target.checked)}/>
-              创意总监
+              创意总监评审
             </label>
             <div className="bs-row">
               {director&&<select aria-label="总监评审版本" value={directorVersion}
@@ -431,7 +431,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
                 <option value="2.4">V2.4 · 提案组合</option>
                 <option value="2.3">V2.3 · 经典</option>
               </select>}
-              <small id="bs-director-hint">创意 14 选 10，出图后逐张评审。仅本轮有效。</small>
+              <small id="bs-director-hint">{director ? '14 选 10，出图后逐张评审。' : '仅本轮，额外消耗模型额度。'}</small>
             </div>
             {director&&<small className="bs-director-cost" role="status">{directorCost(directorVersion)}</small>}
           </div>
@@ -464,7 +464,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
         <><div className="bs-row"><span>勾选 {selected.length} / {maxParents}</span>
           {!!selected.length&&<><button onClick={()=>select([])}>清空</button>
             <button disabled={busy} onClick={()=>favorite(selected,true)}>收藏勾选作品</button></>}</div>
-          <div className="bs-row"><small>心形只收藏，勾选参与下一轮</small>
+          <div className="bs-row"><small>点心形收藏，勾选后可延伸或打包</small>
             <button disabled={busy} className="btn btn-dark bs-primary" onClick={openSetup}>准备下一轮 <Icon name="arrow"/></button></div></>}
       </div>
     </footer>}

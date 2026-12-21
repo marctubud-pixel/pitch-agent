@@ -13,6 +13,7 @@ export function Library({initialId, projects, close, open, pick, create, restore
   pick?:(file:File)=>void; create?:()=>void;
 }) {
   const [catalog,setCatalog] = useState<Catalog>({projects:[],files:[]});
+  const [loading,setLoading] = useState(true);
   const [selected,select] = useState(initialId || ''), [mobile,setMobile] = useState(!!initialId);
   const [query,search] = useState(''), [industry,setIndustry] = useState(''), [client,setClient] = useState('');
   const [project,setProject] = useState<Project>(), [error,setError] = useState(''), [busy,setBusy] = useState(false);
@@ -20,7 +21,9 @@ export function Library({initialId, projects, close, open, pick, create, restore
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let active = true;
-    api<Catalog>('/api/library').then(c => { if(active) setCatalog(c) }).catch(e => { if(active) setError(e.message) });
+    api<Catalog>('/api/library').then(c => { if(active) setCatalog(c) })
+      .catch(e => { if(active) setError(e.message) })
+      .finally(()=>{ if(active) setLoading(false) });
     return () => { active=false };
   }, []);
   useEffect(() => {
@@ -78,12 +81,13 @@ export function Library({initialId, projects, close, open, pick, create, restore
       <div className="lib-file-act"><a className="link-btn" href={safeURL(f.url)} download={f.name}>下载</a>
       {pick && <button className="btn btn-sm" disabled={busy} onClick={()=>attach(f)}>加入参考资料</button>}</div></li>)}</ul>
   }
-  const files=p ? [...(p.attachments || []),...p.artifacts] : [];
+  const decks=p?.artifacts.filter(a=>a.kind==='pptx') || [];
+  const files=p ? [...(p.attachments || []),...p.artifacts.filter(a=>a.kind!=='pptx')] : [];
   return <div className={'sheet lib '+(mobile?'show-detail':'')} role="dialog" aria-label="比稿资料库">
     <div className="sheet-bar"><button className="back-link" onClick={close}>← {create?'回到首页':'返回'}</button>
-      <span className="mono-label">{new URLSearchParams(location.search).get('personal') === '1' ? '个人资料库' : '共享资料库 · 本机保存'}</span></div>
+      <span className="mono-label">{new URLSearchParams(location.search).get('personal') === '1' ? '个人资料库' : '本机资料库'}</span></div>
     <div className="sheet-scroll"><div className="lib-doc">
-      <header className="lib-head"><div><h1>比稿资料库</h1><p>跨项目查找过往的比稿、提案和相关文档。</p></div>
+      <header className="lib-head"><div><h1>比稿资料库</h1></div>
         <div className="lib-linked"><span className="mono-label">已归档项目</span><strong>{catalog.projects.length}</strong><span className="mono-label">个</span></div></header>
       <div className="lib-tools">
         <input aria-label="搜索资料库" className="lib-search" type="search" placeholder="搜索客户、品牌、行业或项目名" value={query} onChange={e=>search(e.target.value)}/>
@@ -97,18 +101,38 @@ export function Library({initialId, projects, close, open, pick, create, restore
       {error && <p role="alert" className="form-error">{error}</p>}
       <div className="lib-panes"><section className="lib-list"><h2 className="col-title">过往项目 <span>{rows.length} / {catalog.projects.length}</span></h2>
         {!!catalog.files.length && <button className={'lib-row is-uploads '+(isUploads?'is-on':'')} onClick={()=>show(uploads)}><span className="lib-row-name">我上传的文件</span><span className="lib-row-meta">{catalog.files.length} 份原件</span></button>}
-        {!rows.length && <p className="empty">没有符合条件的项目。</p>}
+        {loading && <p className="empty" role="status">正在读取资料库…</p>}
+        {!loading && !error && !rows.length && <p className="empty" role="status">
+          {filtered?'没有匹配项目，请清除筛选。':'暂无项目。新建提案或上传文件即可开始。'}
+        </p>}
         {rows.map(x=><button key={x.id} className={'lib-row '+(id===x.id?'is-on':'')} aria-current={id===x.id} onClick={()=>show(x.id)}>
           <span className="lib-row-top"><span className="lib-row-name">{x.name}</span><span className="time">{day(x.date)}</span></span>
           <span className="lib-row-meta">{[x.client,x.brand].filter(Boolean).join(' · ')}</span>
           {x.industry && <span className="lib-row-foot"><span className="chip">{x.industry}</span></span>}</button>)}</section>
       <section className="lib-detail"><button className="back-link lib-back" onClick={()=>setMobile(false)}>← 项目列表</button>
+        {entry && !isUploads && !p && !error && <p className="empty" role="status">正在打开项目…</p>}
         {isUploads ? <><h2 className="lib-title">我上传的文件</h2>{fileRows(catalog.files)}</> : entry && p && <>
-          <p className="mono-label">{[entry.industry,day(entry.date)].filter(Boolean).join(' · ')}</p><h2 className="lib-title">{entry.name}</h2>
-          <dl className="lib-meta">{[['客户',entry.client],['品牌',entry.brand],['行业',entry.industry],['更新日期',day(entry.date)],['项目状态',projectStatus(p)]].filter(([,v])=>v).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-          <p className="lib-desc">{p.brief}</p>{open && <button className="btn" onClick={()=>open(p)}>进入这个项目 →</button>}
-          {!!p.versions?.length && <section className="nf-versions" aria-label="版本历史">
-            <h3 className="sub-title">版本历史 · {p.versions.length}</h3>
+          <header className="lib-current">
+            <div><p className="mono-label">{[projectStatus(p), day(entry.date)].filter(Boolean).join(' · ')}</p>
+              <h2 className="lib-title">{entry.name}</h2></div>
+            {open && <button className="btn btn-dark" onClick={()=>open(p)}>进入这个项目 →</button>}
+          </header>
+          {!!decks.length && <section className="lib-decks">
+            <h3 className="sub-title">当前 PPT · {decks.length}</h3>{fileRows(decks)}
+          </section>}
+          <details className="lib-group" key={'brief-'+p.id}>
+            <summary>项目简报</summary>
+            <dl className="lib-meta">{[['客户',entry.client],['品牌',entry.brand],['行业',entry.industry]].filter(([,v])=>v).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+            <p className="lib-desc">{p.brief}</p>
+          </details>
+          {!!files.length && <details className="lib-group" key={'files-'+p.id}>
+            <summary>{decks.length?'其他文件':'项目文件'} · {files.length}</summary>{fileRows(files)}
+          </details>}
+          {!files.length && !decks.length && <p className="empty">这个项目还没有文件。</p>}
+          {!!p.versions?.length && <details className="lib-group" key={'history-'+p.id}
+            onToggle={e=>{if(!e.currentTarget.open)confirm('')}}>
+            <summary>版本历史 · {p.versions.length}</summary>
+            <section className="nf-versions" aria-label="版本历史">
             {notice && <p role="status">{notice}</p>}
             {p.status==='running' && !pick && <p>当前任务结束后可恢复历史版本。</p>}
             {p.versions.map((v,i)=><div className="nf-version" key={v.restoreId || v.at+i}>
@@ -118,6 +142,7 @@ export function Library({initialId, projects, close, open, pick, create, restore
                   <button className="btn btn-sm" disabled={busy} onClick={()=>{confirm(v.restoreId!);announce('')}}>恢复此版</button>}
               </div>
               {v.restoreUnavailable && <small>{v.restoreUnavailable}</small>}
+              {!v.restoreId && !v.restoreUnavailable && <small>只保留文件，无法恢复整案。</small>}
               {!pick && v.restoreId && confirmId===v.restoreId && <div className="nf-restore">
                 <p>将恢复当时的方案、附件与流程进度。会先保存当前进度，不会启动生成。缺失或损坏的原件无法还原。</p>
                 <button className="btn btn-dark btn-sm" disabled={busy} onClick={()=>restore(v.restoreId!)}>确认恢复</button>
@@ -126,8 +151,7 @@ export function Library({initialId, projects, close, open, pick, create, restore
               </div>}
               {!!v.artifacts.length && <details><summary>查看文件 · {v.artifacts.length}</summary>{fileRows(v.artifacts)}</details>}
             </div>).reverse()}
-          </section>}
-          <h3 className="sub-title">文件 · {files.length}</h3>{fileRows(files)}{!files.length && <p className="empty">这个项目还没有文件。</p>}
-
+            </section>
+          </details>}
         </>}</section></div></div></div></div>
 }

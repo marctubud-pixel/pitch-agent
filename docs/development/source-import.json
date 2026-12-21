@@ -2251,8 +2251,8 @@
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/App.tsx": {
-      "sha256": "ae775fdcdefe7cb91bd0f61e692580f9587c67ac3b2562c631bbdf60cf48467d",
-      "reason": "接入创意团队、七阶段提案、选定案修改与十稿试选，保留普通提案和独立脑暴。"
+      "sha256": "473dd311e954533a0c38949313e4170d0f3ec4e3669878ef51e67727622ac62f",
+      "reason": "接入创意团队、七阶段提案、选定案修改与十稿试选，保留普通提案和独立脑暴。向本机首页提供最近项目名和资料库入口。"
     },
     "apps/workbench-preview/nightflight/src/components/Attachments.tsx": {
       "sha256": "1bd9cd31bbfe89a109a4c992a2d3c62167d15fd6b58b450b890861f148cfc45f",
@@ -2267,20 +2267,20 @@
       "reason": "有研究章节但摘要仍待编辑时，保留从同版研究底稿重试的入口。"
     },
     "apps/workbench-preview/nightflight/src/components/Home.tsx": {
-      "sha256": "21cf2dfcde12ac17774abe8252791bc2af570dc7dfaae23c78ba5341d288c380",
-      "reason": "区分全自动文字 KV 一主两备和常规项目的引导。"
+      "sha256": "bfab58d0203e06139139ce4965263292de426e1b52c35344e8fcda9440a9a3f9",
+      "reason": "区分全自动文字 KV 一主两备和常规项目的引导。本机首页提供新建、继续、资料库和可展开的使用手册。"
     },
     "apps/workbench-preview/nightflight/src/components/Library.tsx": {
-      "sha256": "c0a32e15031986e0f17b4a22c36c4e293949b71a4eff0de5bd715e284370ca7a",
-      "reason": "整合桌面项目资料库及登录后模型设置菜单，保留夜航原生交互。接入同版交付判断、必改返工或可逆的版本历史。"
+      "sha256": "ed4c1aef9cf0fd0ed97a848eca44e27dee41a95d876dc0fb0d14d9da89234feb",
+      "reason": "整合桌面项目资料库及登录后模型设置菜单，保留夜航原生交互。接入同版交付判断、必改返工或可逆的版本历史。本机优先显示现稿与进入项目按钮，把简报、历史和其他文件折叠。"
     },
     "apps/workbench-preview/nightflight/src/components/LogBar.tsx": {
       "sha256": "70ae094a27417b82a07ad1c7cba253389089e609b506e1700b98342598eea47f",
       "reason": "在完整提案工作区收起模式的附加说明，保留展开记录。"
     },
     "apps/workbench-preview/nightflight/src/components/StartScreen.tsx": {
-      "sha256": "f9860b9d77608a1795488adcc3cb9a57f559da953a7a60d7f0d618ff92da405d",
-      "reason": "简化全自动、协作和独立脑暴入口，增加本机纯文字 KV 在选图后停止的选项。"
+      "sha256": "f90dfb8c0cb5c7bc84727fa27315c36470845f45931d951e0ae7adef617fb400",
+      "reason": "简化全自动、协作和独立脑暴入口，增加本机纯文字 KV 在选图后停止的选项。本机按交付内容二选一，保留常规提案、协作和脑暴。"
     },
     "apps/workbench-preview/nightflight/src/components/TopBar.tsx": {
       "sha256": "e7b12f77219ee61121019235a489f7d877c6dce9824534202446db558417004b",
@@ -2307,8 +2307,8 @@
       "reason": "为消费者洞察和研究推导增加分层阅读样式。"
     },
     "apps/workbench-preview/nightflight/src/styles/shell.css": {
-      "sha256": "aa8e71afb6e389f464a69aee5f8c3dd5fbc3100728d58600e649f33248763e14",
-      "reason": "适配简化后的合作模式选择和不同窗口宽度。"
+      "sha256": "b5c77d2f3cbdc75aefc44aca9d19eeb73c4fe86cd165a7d63e649441c91fce03",
+      "reason": "适配简化后的合作模式选择和不同窗口宽度。本机模式选择与窄屏布局，保留原生单选与焦点。"
     },
     "apps/workbench-preview/src/proposal/qingyu-visual/QingyuVisualPreview.tsx": {
       "sha256": "a210e3b5af2d69b680154c13c71ce468d8f8a702c393697b55b36252845d7650",
@@ -2371,8 +2371,12 @@
       "reason": "精修版导出时清理幻灯片原生形状的默认投影。"
     },
     "apps/workbench-preview/nightflight/src/styles/library.css": {
-      "reason": "接入同版交付判断、必改返工或可逆的版本历史。",
-      "sha256": "16d5c2c50cfcbbdc9988a6141179b74035d6feb2dc7401202d63ce4a3de1059e"
+      "reason": "接入同版交付判断、必改返工或可逆的版本历史。项目信息分组与现稿下载。",
+      "sha256": "858237cb08989dbfdd9310429c5da049d50c9cda65ed35bef3a17f0809afcd64"
+    },
+    "apps/workbench-preview/nightflight/src/styles/home.css": {
+      "sha256": "c9c51319c1f6d7287a4fb79e23bdf5e5e738477953f96715edf4663defb42603",
+      "reason": "本机简版首页、继续按钮和折叠手册的布局。"
     }
   },
   "nightflightArchive": {

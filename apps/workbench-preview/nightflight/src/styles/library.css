@@ -87,3 +87,18 @@
 .nf-restore .btn { margin: 10px 14px 0 0; }
 .nf-clearance strong { display:block; margin-bottom:3px; }
 .nf-clearance.ok,.nf-versions [role=status] { background:#e9f0e9; color:#2a543f; padding:12px 14px; }
+
+.lib-current { display:flex; flex-wrap:wrap; align-items:center; gap:12px 18px; margin-bottom:16px }
+.lib-current > div { flex:1 1 255px; overflow-wrap:anywhere; min-width:0 }
+.lib-current .lib-title { margin-bottom:0 }
+.lib-current .btn { padding-block:10px }
+.lib-group { border-top:1px solid var(--line-soft) }
+.lib-group > summary { padding:14px 0; cursor:pointer; font:600 15px/1.5 var(--sans) }
+.lib-group > summary:focus-visible { outline:2px solid var(--ink); outline-offset:2px }
+.lib-group .nf-versions { margin:0 0 16px }
+.lib-group .lib-meta dd { margin:0; overflow-wrap:anywhere }
+.lib-group .lib-desc { white-space:pre-wrap; overflow-wrap:anywhere }
+.lib-decks { margin-bottom:12px }
+.lib-decks .lib-files li:last-child { border-bottom:0 }
+.lib-detail .lib-files .lib-file-text { min-width:0 }
+.lib-decks .lib-file-text span { display:none }

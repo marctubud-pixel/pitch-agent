@@ -249,7 +249,7 @@
   margin-block:0 -10px;padding-block:8px max(10px,env(safe-area-inset-bottom));
 }
 .bs:has(.bs-setup) {scroll-padding-bottom:86px}
-.bs-frame[data-round] .log-line.is-empty {display:none}
+.bs-frame .log-line.is-empty {display:none}
 .bs-frame[data-round] .entry-title {font-size:34px}
 .bs-frame[data-round] .bs-intro {margin-bottom:0}
 .bs-chosen {margin-top:10px}

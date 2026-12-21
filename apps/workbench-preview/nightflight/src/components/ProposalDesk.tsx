@@ -197,20 +197,7 @@ export function ReviewGroups({team,routes,inspect,record}:{
       return <details key={route.key} open={pages.length>0||!!failed}>
         <summary><strong>{route.key}　{route.theme}</strong><span className={pages.length||failed?'pd-urgent':''}>
           {routeStatus(team,route.key)}　{pages.length?pages.length+' 页必改':failed?'需核对':'无必改'}　{optional.length} 条建议</span></summary>
-        {route.direction?.design && <div className="pd-role">
-          {failed && <p>{failed}</p>}
-          <h3>整本终审　·　{route.slides?.length} 页</h3>
-          <p>{reviews.find(r=>r.role==='创意总监')?.summary}</p>
-          <FinishSummary text={record} book={route} inspect={n=>inspect(route,n)}/>
-          <details className="pd-minor"><summary>{route.direction.label}　·　查看取舍</summary>
-            <p>{route.direction.basis}</p>
-            {route.history?.map(pass=><div key={pass.round}>
-              <h3>第 {pass.round} 轮　{pass.from} → {pass.to} 页　补拍 {pass.retakes.length} 张</h3>
-              {pass.cuts.map(c=><p key={c.slot}>合并　{c.why}</p>)}
-              {pass.retakes.map(c=><p key={c.slot}>补拍　{c.why}</p>)}
-            </div>)}
-          </details>
-        </div>}
+        {failed && <p className="pd-warning">{failed}</p>}
         {pages.map(page=>{
           const items=issues.filter(i=>i.required && i.page===page);
           return <div key={page} className="pd-review-row">
@@ -222,6 +209,20 @@ export function ReviewGroups({team,routes,inspect,record}:{
             </div>
           </div>;
         })}
+        {route.direction?.design && <div className="pd-role">
+          <details className="pd-minor"><summary>整本终审 · {route.slides?.length} 页</summary>
+            <p>{reviews.find(r=>r.role==='创意总监')?.summary}</p>
+          </details>
+          <FinishSummary text={record} book={route} inspect={n=>inspect(route,n)}/>
+          <details className="pd-minor"><summary>{route.direction.label}　·　查看取舍</summary>
+            <p>{route.direction.basis}</p>
+            {route.history?.map(pass=><div key={pass.round}>
+              <h3>第 {pass.round} 轮　{pass.from} → {pass.to} 页　补拍 {pass.retakes.length} 张</h3>
+              {pass.cuts.map(c=><p key={c.slot}>合并　{c.why}</p>)}
+              {pass.retakes.map(c=><p key={c.slot}>补拍　{c.why}</p>)}
+            </div>)}
+          </details>
+        </div>}
         {!!optional.length && <details className="pd-minor"><summary>一般建议</summary>
           {reviews.filter(r=>r.role!=='创意总监').map(r=><div key={r.role} className="pd-role">
             <h3>{r.role}</h3>

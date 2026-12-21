@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "baselineVersion": "1.196.0",
+  "baselineVersion": "1.196.1",
   "date": "2026-12-22",
   "status": "默认采用夜航本机提案台，经典案例保留原入口。",
   "workflow": [
@@ -494,7 +494,7 @@
       "kind": "contract",
       "title": "夜航七阶段产出展示规范",
       "path": "docs/specs/nightflight-stage-output.md",
-      "version": "1.38.0",
+      "version": "1.38.1",
       "lifecycle": "current",
       "dependsOn": [
         "contract.ui",
@@ -885,7 +885,7 @@
       "title": "夜航运行合同",
       "kind": "contract",
       "path": "docs/specs/nightflight-runtime.md",
-      "version": "1.120.0",
+      "version": "1.120.1",
       "lifecycle": "current",
       "dependsOn": [
         "contract.handoff",

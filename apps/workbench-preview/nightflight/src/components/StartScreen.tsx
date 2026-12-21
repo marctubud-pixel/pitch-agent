@@ -17,7 +17,7 @@ const extras = {
   kv: [['adaptation', '第二画幅'], ['process', '制作过程'], ['motion', '动效']],
 } as const;
 
-/** A. 起始页：一个大输入框 + 上传 Brief（模拟） */
+/** A. 起始页：一个大输入框 + 上传 Brief */
 export function StartScreen({
   initialBrief,
   initialFiles,
@@ -57,7 +57,6 @@ export function StartScreen({
   return (
     <main className="entry">
       <div className="entry-box">
-        <p className="eyebrow">交给主理人 · 它在你睡觉时继续做</p>
         <h1 className="entry-title">这次要提什么案？</h1>
         <label className="sr-only" htmlFor="brief-input">
           项目需求
@@ -65,15 +64,18 @@ export function StartScreen({
         <textarea
           id="brief-input"
           className="entry-input"
-          placeholder={EXAMPLE_BRIEF}
+          placeholder="写下产品、受众、卖点和使用场景。做海报时，写明「KV」或「主视觉」。"
           value={brief}
           onChange={(e) => {
             setBrief(e.target.value);
             setError('');
           }}
-          rows={6}
+          rows={5}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit();
+            }
           }}
         />
         <div className="entry-tools">
@@ -96,7 +98,7 @@ export function StartScreen({
           <AttachButton projects={projects} inputId="start-refs" label="参考资料" drop="down" onAdd={add} />
           {onBrainstorm && <button type="button" className="btn"
             onClick={() => onBrainstorm(brief, files, outline)}>创意脑暴</button>}
-          <button type="button" className="link-btn" onClick={() => setBrief(EXAMPLE_BRIEF)}>
+          <button type="button" className="link-btn" onClick={() => {setBrief(EXAMPLE_BRIEF); setError('')}} hidden={!!brief.trim()}>
             填入示例
           </button>
         </div>
@@ -132,11 +134,8 @@ export function StartScreen({
           </p>
         )}
         <button type="button" className="btn btn-dark btn-xl" onClick={submit}>
-          继续 →
+          继续选模式 →
         </button>
-        <p className="entry-foot">
-          写清想做什么、产品属于什么品类、有哪些卖点，就可以开始调研。下一步选择合作方式。
-        </p>
       </div>
     </main>
   );
@@ -158,28 +157,58 @@ export function ModeScreen({brief, attachments, busy, outline, local, onBack, on
     /KV|海报|主视觉|灯箱|平面广告/iu.test(brief) && !/包装设计|包装提案|包装方案|调研报告/u.test(brief));
   const [sprint,setSprint]=useState(false);
   const full = local && !outline.classic && isKV && !outline.singleTouchpoint && !outline.include.length && !attachments.length;
+  const limited = attachments.length ? '已添加附件' : outline.classic ? '已选只做一套' :
+    outline.include.length || outline.singleTouchpoint ? '自定义了提案结构' :
+    outline.kind==='packaging' ? '包装项目' : '未指定 KV';
+  if (local) return <main className="entry">
+    <div className="mode-box work-modes">
+      <button type="button" className="back-link" disabled={busy} onClick={onBack}>← 修改需求</button>
+      <h1 className="entry-title">想怎么合作？</h1>
+      <div className="work-choices">
+        <section>
+          <h2>全自动</h2>
+          <div>
+            {full && <div className="work-delivery" role="radiogroup" aria-label="交付内容">
+              <label><input name="deliverable" type="radio" checked={!sprint} onChange={()=>setSprint(false)} disabled={busy}/>三套提案</label>
+              <label><input name="deliverable" type="radio" checked={sprint} onChange={()=>setSprint(true)} disabled={busy}/>只做 10 张 KV</label>
+            </div>}
+            <p aria-live="polite">{full ? sprint ? '调研后出图，止于选稿，不含 PPT。' : '从调研到终审，拿到一主两备。' : '自动推进，需要你确认时暂停。'}</p>
+          </div>
+          <button type="button" className="btn btn-dark" disabled={busy}
+            onClick={()=>full && sprint ? onStart('auto',true,true) : onStart('auto',full)}>
+            {full ? sprint ? '生成 10 张' : '生成三套提案' : '开始提案'} →</button>
+        </section>
+        <section>
+          <h2>协作</h2><p>你确认任务、选方向、提修改意见。</p>
+          <button type="button" className="btn" disabled={busy} onClick={()=>onStart('collab')}>开始协作 →</button>
+        </section>
+        {onBrainstorm && <section>
+          <h2>创意脑暴</h2><p>围绕想法多轮出图，可加参考、做样机。</p>
+          <button type="button" className="btn" disabled={busy} onClick={onBrainstorm}>进入脑暴 →</button>
+        </section>}
+      </div>
+      {!full && <details className="work-limit">
+        <summary>{limited}，使用常规提案。如何开启三案和十稿？</summary>
+        <p>点「修改需求」，直接写文字简报，不添加附件。在「提案结构」中选择 KV，其余选项保持未勾选。</p>
+      </details>}
+      <p className="entry-foot" role="status">{busy ? '正在建立项目…' : '生成时会使用已配置的模型额度。'}</p>
+    </div>
+  </main>;
   return <main className="entry">
     <div className="mode-box simple-mode">
       <button type="button" className="back-link" disabled={busy} onClick={onBack}>← 返回修改需求</button>
       <h1 className="entry-title">想怎么合作？</h1>
-      <div className={onBrainstorm ? 'mode-grid mode-three' : 'mode-grid'}>
+      <div className="mode-grid">
         <section className="mode-col">
           <h2>全自动</h2>
-          <p className="mode-lead">{full ? sprint ? '调研、定策略、出图，选稿由你定。' : '夜航从调研做到终审，交付一主两备。' : '夜航自动推进，需要你确认时会暂停。'}</p>
-          {full && <label className="kv-switch"><input type="checkbox" checked={sprint} disabled={busy}
-            onChange={e=>setSprint(e.target.checked)}/>只做 10 张 KV</label>}
-          <button type="button" className="btn btn-dark btn-xl" disabled={busy} onClick={() => full && sprint ? onStart('auto',true,true) : onStart('auto', full)}>{full && sprint ? '生成 10 张 →' : '全自动开始 →'}</button>
+          <p className="mode-lead">夜航自动推进，需要你确认时会暂停。</p>
+          <button type="button" className="btn btn-dark btn-xl" disabled={busy} onClick={() => onStart('auto',false)}>全自动开始 →</button>
         </section>
         <section className="mode-col">
           <h2>协作</h2>
           <p className="mode-lead">一起定方向，关键选择由你拍板。</p>
           <button type="button" className="btn btn-dark btn-xl" disabled={busy} onClick={() => onStart('collab')}>协作开始 →</button>
         </section>
-        {onBrainstorm && <section className="mode-col">
-          <h2>创意脑暴</h2>
-          <p className="mode-lead">先看十个方向，挑喜欢的继续发散。</p>
-          <button type="button" className="btn btn-xl" disabled={busy} onClick={onBrainstorm}>进入脑暴 →</button>
-        </section>}
       </div>
       <p className="entry-foot" aria-live="polite">{busy ? '正在建立项目…' : '生成时会使用已配置的模型额度。'}</p>
     </div>

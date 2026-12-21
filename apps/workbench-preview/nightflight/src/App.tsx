@@ -361,6 +361,8 @@ export function App() {
         <Home
           local={localWorkbench}
           hasProject={projects.length > 0}
+          latest={projects[0]?.title}
+          onLibrary={() => navigate('/library')}
           onStart={() => (projects[0] ? navigate('/p/' + projects[0].id) : newProject())}
           onNew={newProject}
         />

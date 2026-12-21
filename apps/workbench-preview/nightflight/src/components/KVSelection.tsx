@@ -27,16 +27,16 @@ export function KVSelection({p,act,busy,library}:{p:Project;act:Act;busy:boolean
       <b>{id}</b>
       <button disabled={busy} type="button" aria-pressed={keep} aria-label={id+' 带进讨论'}
         onClick={()=>save(keep?ids.filter(n=>n!==id):[...ids,id],lead===id?'':lead)}>{keep?'✓ 留下':'＋ 留下'}</button>
-      <button disabled={busy} type="button" aria-pressed={lead===id} aria-label={id+' 继续做'}
-        onClick={()=>save(keep?[...ids]:[...ids,id],lead===id?'':id)}>{lead===id?'★ 深化':'☆ 深化'}</button>
+      <button disabled={busy} type="button" aria-pressed={lead===id} aria-label={id+' 标记深化'} title="只标记要深化的方向，不会生成新图"
+        onClick={()=>save(keep?[...ids]:[...ids,id],lead===id?'':id)}>{lead===id?'★ 已标记':'☆ 标记深化'}</button>
     </div>;
   };
   const move=(n:number)=>setIndex(i=>(i+n+shots.length)%shots.length);
   return <main className="kv-selection">
     <header className="pd-section-title">
       <h2>选创意</h2>
-      <span role="status">{!ids.length ? (p.kvSelection?'这批暂时不选':'留下值得讨论的构思，可选一张深化。') :
-        '留下 '+ids.join('、')+(lead?'　深化 '+lead:'')}</span>
+      <span role="status">{!ids.length ? (p.kvSelection?'这批暂时不选':'可多选留下，标记一张深化。只保存选择。') :
+        '留下 '+ids.join('、')+(lead?'　已标记 '+lead+' 待深化':'　标记只保存选择')}</span>
       <div>{(ids.length>0 || !p.kvSelection) && <button className="link-btn" type="button" disabled={busy} onClick={()=>save([],'')}>都不选</button>}
         <button className="link-btn" type="button" onClick={library}>项目资料 ↗</button></div>
     </header>

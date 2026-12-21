@@ -1,5 +1,3 @@
-.kv-switch { display:flex; align-items:center; gap:8px; cursor:pointer; font-size:14px; }
-.kv-switch input { width:16px; height:16px; margin:0; accent-color:var(--ink); }
 .kv-selection { width:min(100%,1510px); padding:22px var(--gr) 46px var(--gl); margin:auto; }
 .kv-selection header span { flex:1; font-size:14px; }
 .kv-selection header div,.kv-dialog>div { display:flex; gap:18px; align-items:center; justify-content:space-between; }
@@ -7,11 +5,11 @@
 .kv-grid article { min-width:0; }
 .kv-zoom { display:block; width:100%; cursor:zoom-in; }
 .kv-zoom img { width:100%; aspect-ratio:2/3; object-fit:contain; display:block; background:var(--paper-2); }
-.kv-mark { display:flex; align-items:center; font-size:13px; gap:6px; white-space:nowrap; padding:5px 0; }
+.kv-mark { display:flex; flex-wrap:wrap; align-items:center; font-size:13px; gap:6px; white-space:nowrap; padding:5px 0; }
 .kv-mark b { margin-right:auto; font:600 15px/1 var(--mono); }
 .kv-selection button { min-height:30px; }
 .kv-mark button { color:var(--mute); }
-.kv-mark button[aria-pressed=true] { color:var(--orange,#ae4105); font-weight:700; }
+.kv-mark button[aria-pressed=true] { color:#9e3a10; font-weight:700; }
 .kv-advice { border-top:var(--rule); line-height:1.8; }
 .kv-selection summary { padding:11px 0; cursor:pointer; }
 .kv-dialog { margin:auto; padding:9px 20px; border:0; background:var(--paper); color:var(--ink); max-width:95vw; width:min(62vh,615px); font-size:14px; }
