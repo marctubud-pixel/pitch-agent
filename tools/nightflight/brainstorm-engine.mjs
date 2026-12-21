@@ -133,6 +133,7 @@ async function executeModel({dir,signal,prompt,files,outputSchema,imageSize,rece
     result = await makeProvider(generate,false).execute({...request,...(images.length>4 ? {imageEnvelope:envelope} : {})});
   } catch (error) {
     signal?.throwIfAborted();
+    if (error.receipt?.usageLimit) throw Error('本机 Codex 用量已达上限。请等额度恢复后重试，创意团队会复用已完成的稿件。');
     if (error.receipt?.rateLimit) throw Error('本机 Codex 已达使用限额，请稍后重试');
     // A completed native generation may have no text message. Only recover the
     // unique image bound to this invocation, with the existing receipt checks.
@@ -352,3 +353,4 @@ export function createBrainstormEngine({execute=executeModel}={}) {
 
   return {recommend,plan,direct,draw,review,photoScene};
 }
+export {executeModel as executeVisualModel};

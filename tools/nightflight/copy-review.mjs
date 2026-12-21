@@ -1,6 +1,7 @@
 import {coreSloganSkill,matchesSourceBasis} from './auto-pipeline.mjs';
 import {buildBlindPickInstruction,buildEngineWriteInstruction,detectSloganRegister,filterSloganCandidates,sanitizeSloganLine,sanitizeSubhead} from './slogan-anchors.mjs';
 import {unsupportedOpeningClaims} from './packaging-quantity.mjs';
+import {validateHandoff} from './route-strategy.mjs';
 import {invalidOutput} from './call-checkpoints.mjs';
 import {hasWrongOwnNutGroup,ownRecipe,recipeCount} from './product-recipe.mjs';
 import {blindSlogans,buildSloganWorkbook,checkSloganChoices,fullSloganHash} from './slogan-workbook.mjs';
@@ -238,9 +239,10 @@ function engineCopyMarkdown(draft) {
   return draft.directions.map(d=>'## '+d.name+'\n主标题：'+d.main+'\n副标：'+d.secondary).join('\n\n');
 }
 
-function engineReceipt(receipt, phase) {
+function engineReceipt(receipt, phase, provider) {
   return receipt?.phase===phase && nonempty(receipt.runId) && nonempty(receipt.threadId) &&
-    /^deepseek(?:[-_/]|$)/i.test(receipt.model ?? '') && /^[a-f0-9]{64}$/.test(receipt.inputPacketHash ?? '');
+    (provider==='codex-cli' ? receipt.provider==='codex-cli' && /^gpt-[\w.-]+$/i.test(receipt.model ?? '') :
+     !provider && /^deepseek(?:[-_/]|$)/i.test(receipt.model ?? '')) && /^[a-f0-9]{64}$/.test(receipt.inputPacketHash ?? '');
 }
 
 function repairableQuantityClaims(direction, brief, basis) {
@@ -260,13 +262,13 @@ export function engineCopyHandoffReady(review, names, text) {
   try {
     if (!isEngineCopyProtocol(review?.protocol) || review.version!==1 || review.status!=='ready' ||
         !/^[a-f0-9]{64}$/.test(review.skillHash ?? '') || !nonempty(text) || review.bodyHash!==hash(text) ||
-        ![2,3].includes(review.calls?.length) || !engineReceipt(review.calls[0],enginePhases[0]) ||
-        !engineReceipt(review.calls.at(-1),review.protocol===engineCopyProtocol ? enginePhases[1] : 'COPY_ENGINE_SELECT') ||
-        (review.calls.length===3 && !engineReceipt(review.calls[1],'COPY_ENGINE_BLIND_PICK')) ||
+        ![2,3].includes(review.calls?.length) || !engineReceipt(review.calls[0],enginePhases[0],review.provider) ||
+        !engineReceipt(review.calls.at(-1),review.protocol===engineCopyProtocol ? enginePhases[1] : 'COPY_ENGINE_SELECT',review.provider) ||
+        (review.calls.length===3 && !engineReceipt(review.calls[1],'COPY_ENGINE_BLIND_PICK',review.provider)) ||
         new Set(review.calls.map(c=>c.runId)).size!==review.calls.length ||
         new Set(review.calls.map(c=>c.threadId)).size!==review.calls.length) return false;
     if (review.repairs!==undefined) {
-      if (!Array.isArray(review.repairs) || !review.repairs.every(r=>engineRepairPhases.includes(r?.phase) && engineReceipt(r,r.phase)) ||
+      if (!Array.isArray(review.repairs) || !review.repairs.every(r=>engineRepairPhases.includes(r?.phase) && engineReceipt(r,r.phase,review.provider)) ||
           new Set(review.repairs.map(r=>r.phase)).size!==review.repairs.length) return false;
       const receipts=[...review.calls,...review.repairs];
       if (new Set(receipts.map(r=>r.threadId)).size!==receipts.length) return false;
@@ -287,30 +289,34 @@ export function engineCopyHandoffReady(review, names, text) {
 }
 
 async function runEngineCopy({call, project, inputs, rules, onEvent}) {
+  const provider=project.fullProposal && !process.env.ONEPITCH_TEXT_EXECUTABLE ? 'codex-cli' : undefined;
   const skill=rules.find(rule=>/^name: slogan-engine$/m.test(rule));
   requireThat(skill,'缺少原版 slogan-engine');
   const materials=inputs.texts.filter(item=>nonempty(item.text));
   const source={
     brief:project.brief, proposalKind:project.proposalKind, materials,
-    strategy:project.strategyHandoff, feedback:(project.feedback ?? []).filter(entry=>entry.stage==='copy'),
+    strategy:project.strategyHandoff,...(project.strategicRoutes?{三案任务:project.strategicRoutes}:{}), feedback:(project.feedback ?? []).filter(entry=>entry.stage==='copy'),
   };
   async function run(phase, instruction, schema, packet, promptRules=[]) {
     const result=await call(phase+'\n'+instruction,[],schema,{
       rules:promptRules, assignment:'只完成本次文案任务。', context:JSON.stringify(packet),
     });
     const {runId,threadId,model,inputPacketHash}=result;
-    const receipt={phase,runId,threadId,model,inputPacketHash};
-    requireThat(engineReceipt(receipt,phase),'文案缺少本次 DeepSeek 调用回执');
+    const receipt={phase,runId,threadId,model,inputPacketHash,...(provider?{provider:result.provider}:{})};
+    requireThat(engineReceipt(receipt,phase,provider),'文案缺少匹配当前模型的调用回执');
     return {receipt,output:result.parsedOutput};
   }
 
   const leanSkill = project.mode==='auto' ? coreSloganSkill(skill) : skill;
   const register = detectSloganRegister(project.brief);
-  await onEvent?.('DeepSeek 写作 Agent 正在按' + (register==='ceremony' ? '仪式档' : '三差异轴') + '起稿');
+  await onEvent?.((provider?'Codex':'DeepSeek')+' 写作 Agent 正在按' + (register==='ceremony' ? '仪式档' : '三差异轴') + '起稿');
   const {output:writing,receipt:written}=await run(enginePhases[0],
     [
       buildEngineWriteInstruction({brief:project.brief,register}),
       engineFactInstruction,
+      ...(project.strategicRoutes?['本案有三份平行的商业策略。方向 A、B、C 必须各自用同编号的三案任务。每个方向的所有候选都回应自身的决策顾虑、购买理由与现场行为。主题原句中文不超过14字，副标不超过36字。不要把指标、商业策略、编号写成口号。']:[]),
+      ...(project.strategicRoutes?.[0]?.visualIdea?['同编号 visualIdea 的细节是文案起点。用一句话点出人愿意继续做的事，让画面体现产品如何帮到他。不要把功能、趣味、情绪、名字拆成四句。画面中的比喻不能改写成产品性能或真实体验。']:[]),
+      ...(project.fullProposal?['所有标题用于提案阐述。客户限定画面字样时，海报仅用获准原文。三个方向必须有各自独立、画得出来的动作与价值表达。']:[]),
       '按系统给出的 JSON Schema 交稿。顶层的三个字段 directions、picks、authorCheck 并列。三案各填规定字段。authorCheck 中只有 selections 和 pairs。',
     ].join('\n'),
     engineWriterSchema,source,[leanSkill,'包装方向的 slogan 用于命名和呈现提案主题。候选用途写提案页或明确委托的其他传播触点。包装本体的印字以简报确认的产品信息为准。']);
@@ -428,7 +434,7 @@ async function runEngineCopy({call, project, inputs, rules, onEvent}) {
   requireThat(written.runId!==recommended.runId && written.threadId!==recommended.threadId,'写作与推荐需要分别记录实际调用');
   const body=engineCopyMarkdown(draft);
   const calls=blindPickReceipt ? [written,blindPickReceipt,recommended] : [written,recommended];
-  const copyReview={protocol:engineCopyProtocol,version:1,status:'ready',bodyHash:hash(body),
+  const copyReview={...(provider?{provider}:{}),protocol:engineCopyProtocol,version:1,status:'ready',bodyHash:hash(body),
     draft,workbook,skillHash:fullSloganHash(skill),picks,authorCheck,recommendation,calls,
     ...(blindNotes ? {blindNotes} : {}),
     ...(repairs.length ? {repairs} : {})};
@@ -437,6 +443,7 @@ async function runEngineCopy({call, project, inputs, rules, onEvent}) {
 }
 
 export async function runCopyReview({call, project, inputs, rules, dir, onEvent, singleOwner=false}) {
+  if(project.strategicRoutes||project.strategyChecks?.[1]?.routesHash)validateHandoff(project,project.research.findings,project.research.decisionStudy?.study?.opportunity);
   if (singleOwner) return runEngineCopy({call,project,inputs,rules,onEvent});
   const attempt = {version:3,protocol:headlineProtocol,status:'working',calls:[],anonymousReads:[],firstVotes:[],criticReads:[],challenges:[],finalVotes:[]};
   const filename='copy-review-attempt-'+randomUUID()+'.json';

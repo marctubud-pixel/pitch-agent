@@ -1,3 +1,7 @@
+import {memorySummary,selectedDecision} from './brand-memory.mjs';
+import {designSummary,pinDesign} from './brand-design.mjs';
+import {brandSummary,guardClaims} from './brand-choice.mjs';
+import {readDecision} from './decision-insight.mjs';
 import {fullPackageArrangement,specifiedPackageArrangement,unsupportedOpeningClaims} from './packaging-quantity.mjs';
 import {taskKind} from './proposal-outline.mjs';
 
@@ -63,7 +67,7 @@ function measurementText(value) {
 }
 
 // Editorial targets trigger a rewrite of the public fields, never a cut in the middle of a claim.
-function compactnessIssue(out) {
+function compactnessIssue(out, pinned=false) {
   const lead = customerText(out.coreStrategy);
   const touchCopy = out.touchpoints.map(t => t.action);
   const body = [out.insight, out.brandRole, out.proposition, ...out.actions, ...touchCopy].map(customerText);
@@ -71,7 +75,7 @@ function compactnessIssue(out) {
   const normalized = text => text.replace(/[\p{P}\s]/gu,'').toLowerCase();
   if (units(lead)>36 || /[。！？!?].+\S/u.test(lead))
     return '大字句仍在铺陈，请只留下一个取舍及其用处，移走执行细节。';
-  if (body.some(line=>units(line)>40))
+  if (body.some((line,i)=>units(line)>(pinned && i===0 ? 68 : 40)))
     return '首页有过长的说明，请把每栏改成能一口气读完的短句。';
   if (!distinct([lead,...body].map(normalized)))
     return '首页重复了相同表述，请把动作与触点各自解决的问题分开。';
@@ -178,13 +182,14 @@ export function researchFindingForGeneration(finding) {
 }
 
 export async function makeStrategyOnePager({call,project,inputs,carrier,rules,onEvent,signal}) {
+  const consumerDecision=selectedDecision(readDecision(project.research?.decisionStudy,project));
   const findings=project.research?.findings ?? [];
   const rows=findings.flatMap((f,i)=>f && !f.visualOnly && [f.conclusion,f.source,f.evidence,f.implication].every(v=>typeof v==='string' && v.trim())
     ? [{...researchFindingForGeneration(f),findingNumber:i+1}] : []);
   const eligible=new Set(rows.map(f=>f.findingNumber));
   if (!rows.length) throw Error('当前策略输入缺少可引用的研究记录');
   const requiredFaces=['packaging','packaging+kv'].includes(carrier) ? strategyPackagingFaces(project.brief) : [];
-  const instruction='按本次载体完成夜航一页策略。general 表示载体未指定或其他提案，触点 kind 填 contact，按简报写传播任务。渠道未定时写条件性应用，不默认承诺包装或KV。核心策略只留一个简短、能读出选购场景和优先任务的句子；其余四节用客户听得懂的短句。行业上新数量支持设计取舍，不能推出消费者注意或记忆时长。不要将浏览量推成审美偏好或购买原因。约束回到简报和任务卡，明确价格、渠道、配料或功能、禁用与待核声称。机会、用户决策及触点优先级各引用对应研究的一基 findingNumber。给出一个有条件可验证的机会、替代解释/推翻条件和优先级取舍。以本案语言写具体的人、地点、动作、顾虑、真实品牌利益。洞察可描述选购时要解决的问题；未测的动机、关注顺序、是否看配料只作为设计要回答的问题，避免断言该人群已有某一行为。各触点分别承担辨认、确认用法或核对资料等不同任务，同一套信息仅在需要时重复。直接从本案简报、已核研究、产品事实和人群场景推导一句核心策略，说清优先放大什么、对用户有什么用。自由成句。每项视觉动作写元素、位置和阅读任务。包装只按 requiredFaces 填每个委托包装面一次，front 对应正面、side 对应侧面、back 对应背面。KV 每一项用 kv 并以真实媒介命名，联动同时覆盖且说明延续关系。三项指标逐项写测量场景、方法和计量口径。指标均待测，不生成测试成绩、实际因果、虚构阈值或客户批准。仅有依据证明的产品属性可作真实卖点，资料估计、品牌自述、推论与待测假设各自说明身份。禁止从无创作者原文的图倒推品牌意图。先检验本轮研究提出的条件性方向；渠道、执行细节和待测数据缺失，写入约束。直接提出本轮研究可以支撑的策略发力点。【客户卖点与溢价视觉翻译】区分“杜撰未核具体数字（严禁）”与“把客户明确的定位主张和轻溢价意图翻译为设计语言（必须）”：简报若明确给出核心卖点方向（如科学配比、高营养、天然 craft 等）或高于市价的定价意图，未核具体百分比与价签留在 constraints，绝不要把该核心定位从核心策略和正面视觉主轴里整块抹掉，而要将其转化为看得见的包装视觉秩序、超级符号、材质克制感与信息层级，在 3 秒内为溢价建立视觉信任。对客交稿前先提炼：核心策略一句只写本案最重要的取舍及对人的用处，以约30字为写作目标。移走与这项选择无关的条件清单。洞察只讲顾客的一个难题；角色只讲品牌能兑现什么；主张只讲一个产品理由。三个动作各用短句写一个可指认的变化。触点按实际媒介或包装面列，只补该处的阅读条件或任务。一个屏幕或一支短片只算一个媒介，开头、中段、结尾属于动作，勿在触点重写一遍。其他栏目每项一到两句，优先一句；每个事实只在它最有用的一处展开，保留必要限定。属性要紧跟它修饰的具体产品或原料，避免省词后变成另一种产品。未验证的用户顾虑用问题表达。详细指标、依据与推导写入原稿。客户栏只呈现事实和设计取舍，不写内部编号、脚注、模拟设定、材料身份复述或待测前后缀。把产品假设和声称边界集中写在 constraints，未经核实的利益不得转写成事实。指标直接命名并说明测量口径；程序统一在每项标注一次待测。一页策略各字段只写单行内容，标题由程序生成。';
+  const instruction='按本次载体完成夜航一页策略。general 表示载体未指定或其他提案，触点 kind 填 contact，按简报写传播任务。渠道未定时写条件性应用，不默认承诺包装或KV。核心策略只留一个简短、能读出选购场景和优先任务的句子；其余四节用客户听得懂的短句。行业上新数量支持设计取舍，不能推出消费者注意或记忆时长。不要将浏览量推成审美偏好或购买原因。约束回到简报和任务卡，明确价格、渠道、配料或功能、禁用与待核声称。机会、用户决策及触点优先级各引用对应研究的一基 findingNumber。给出一个有条件可验证的机会、替代解释/推翻条件和优先级取舍。以本案语言写具体的人、地点、动作、顾虑、真实品牌利益。洞察可描述选购时要解决的问题；未测的动机、关注顺序、是否看配料只作为设计要回答的问题，避免断言该人群已有某一行为。各触点分别承担辨认、确认用法或核对资料等不同任务，同一套信息仅在需要时重复。直接从本案简报、已核研究、产品事实和人群场景推导一句核心策略，说清优先放大什么、对用户有什么用。自由成句。每项视觉动作写元素、位置和阅读任务。包装只按 requiredFaces 填每个委托包装面一次，front 对应正面、side 对应侧面、back 对应背面。KV 每一项用 kv 并以真实媒介命名，联动同时覆盖且说明延续关系。三项指标逐项写测量场景、方法和计量口径。指标均待测，不生成测试成绩、实际因果、虚构阈值或客户批准。仅有依据证明的产品属性可作真实卖点，资料估计、品牌自述、推论与待测假设各自说明身份。禁止从无创作者原文的图倒推品牌意图。先检验本轮研究提出的条件性方向；渠道、执行细节和待测数据缺失，写入约束。直接提出本轮研究可以支撑的策略发力点。【客户卖点与溢价视觉翻译】区分“杜撰未核具体数字（严禁）”与“把客户明确的定位主张和轻溢价意图翻译为设计语言（必须）”：简报若明确给出核心卖点方向（如科学配比、高营养、天然 craft 等）或高于市价的定价意图，未核具体百分比与价签留在 constraints，绝不要把该核心定位从核心策略和正面视觉主轴里整块抹掉，而要将其转化为看得见的包装视觉秩序、超级符号、材质克制感与信息层级，在 3 秒内为溢价建立视觉信任。对客交稿前先提炼：核心策略一句只写本案最重要的取舍及对人的用处，以约30字为写作目标。移走与这项选择无关的条件清单。洞察只讲顾客的一个难题；角色只讲品牌能兑现什么；主张只讲一个产品理由。三个动作各用短句写一个可指认的变化。触点按实际媒介或包装面列，只补该处的阅读条件或任务。一个屏幕或一支短片只算一个媒介，开头、中段、结尾属于动作，勿在触点重写一遍。其他栏目每项一到两句，优先一句；每个事实只在它最有用的一处展开，保留必要限定。属性要紧跟它修饰的具体产品或原料，避免省词后变成另一种产品。未验证的动机保留假设边界。对于提供商业机会的稿件，洞察用带有条件的生活观察讲清矛盾，不反问。其余稿件未验证的用户顾虑用问题表达。详细指标、依据与推导写入原稿。客户栏只呈现事实和设计取舍，不写内部编号、脚注、模拟设定、材料身份复述或待测前后缀。把产品假设和声称边界集中写在 constraints，未经核实的利益不得转写成事实。指标直接命名并说明测量口径；程序统一在每项标注一次待测。一页策略各字段只写单行内容，标题由程序生成。';
   const productJudgments = project.research.sections?.filter(row=>row.chapter==='产品与品牌')
     .map(row=>({recommendation:row.conclusion+' '+row.explanation,findingIndices:row.evidenceIndices}));
   const advice=(productJudgments ?? project.research.strategyAdvice ?? []).flatMap(a=>{
@@ -192,15 +197,71 @@ export async function makeStrategyOnePager({call,project,inputs,carrier,rules,on
     const findingNumbers=a.findingIndices.map(i=>i+1);
     return findingNumbers.every(n=>eligible.has(n)) ? [{recommendation:a.recommendation,findingNumbers}] : [];
   });
-  const context=JSON.stringify({carrier,requiredFaces,brief:project.brief,materials:inputs.texts,findings:rows,
+  const judgment=consumerDecision ? [
+    ...(consumerDecision.brand?[
+      '优先服从 brand.decision 的收窄裁定。顾客已经想买这个品类，最接近的品牌在旁边。coreStrategy 直接说争取他因为什么具体顾虑先拿本品。insight 保留原有办法何时麻烦。brandRole 用一句顾客能听懂的话讲清在同品之间本品牌能做的真实承诺，别只讲会记住名字。若仅能解释先试就准确写先试，不得改成优先购买。',
+      '分别通过两个检验。先把品牌遮住，仅看动作能否明白这类商品在什么情况下值得多买一件，跟原来能用的办法相比少了哪一步？再把最相似的商品换上，顾客凭什么愿意先试这一家？原有办法熟练使用时也可能管用，要有条件地说人为何考虑换用。不能让品牌活动掩盖品类价值。',
+      '同一个画面安排两层信息。远看让人看到完整任务的难度、使用结果与现成做法留下的麻烦。近看再留一个可由顾客亲手验证的细节，让它记得住品牌。不可把检验的小动作当作顾客的全部工作量。若缩成一个微小样本就显得用手解决更方便，必须先交代整项任务的规模和产品处理范围。保持单场景，尊重指定字数与载体。核心策略兼顾原做法的麻烦和本品体验，人群洞察写代价，品牌角色承接，三项动作依次落实整体场景、看得见的结果、可核实的品牌细节。三处不重复。',
+      '用 brand.decision.creative 检查或修正原先的主张和动作，主张只供内部理解。若与早先提案相冲突，以 brand.decision.withdraw 为准。绝不凭空把演示条件说成本品独占，把境外对手说成店内有售，或把名字解释当成购买理由。涉及价格、效果、竞品取舍和额外测试须在 constraints 分清已知与缺口。务必在 opportunity 的 findingNumbers 中同时引用 brand.challenge.ref，含其证据和本品简报的边界。'
+    ]:[]),
+    ...(consumerDecision.opportunity?[
+      '本轮验证的是哪一种人会在什么时候改变原来做法。回答顾客为什么要换。insight 用“当……时”之类的具体情形说明原来办法足够的边界和顾客多做的一步。不得反问。coreStrategy 给出改变这个行为的明确理由。优先写完整动作，不能用生造的双字词缩写或有歧义的行业词。别用“让人看懂、吸引尝试”替代商业判断。',
+      '保留 consumerDecision.opportunity 的选择逻辑，将 proposition 提炼成一句能想象出画面的内部主张。动作把用户感受、产品事实、品牌记忆合在一个可观察的瞬间，禁止把演示效果放大成保证。约束与检验诚实保留 swap 中的同类共性及最强现有替代。',
+      '三项观察须改变同一个选择，分别落实 marketDecision、competitionDecision、audienceDecision。明确现在同类已经做到的共性和仍值得现场验证的一项判断。首页的主张要记得住，勿把创意退回使用说明，顾客不愿意买的情形也要说得通。',
+      '优先保留简报中所有能独立判定的目标。第一项指标严格复用 measure 的行为、单位、分子和分母，配对时段仅变一个线索。其他指标分别验证简报中剩余的目标，例如明确要求的品牌无提示记忆、品类或用途辨认。不得把同一指标换措辞重复使用。额外拦访、招募、收费或道具如需安排，标为另行申请。不要用额外调查代替已有条件能核验的目标。',
+      '推导的 opportunity 同时引用已用于 market 和 competition 的研究编号，decision 引用 audience 已用编号，沿用 findings 中一开始的数字编号。共同指标须能用简报现有条件观察。'
+    ]:[]),
+    'consumerDecision 是已核材料上的待验证假说。核心策略必须回应原来做法留下的具体难题，不复述客户目标。商家自述与活动规则只证明做法。消费者尚未验证的动机按待测判断表达。',
+    '核对竞争解释，交代为什么此刻值得放弃原做法。opportunity 要用同一标准比较竞品，decision 说清选择发生的时刻、谁决定以及谁受益，priority 留下品牌非做不可的一项动作。测试需能区分反解释。与用户当轮修改意见冲突时以用户意见为准，不添加超出简报的承诺。'
+  ].join('\n') : '';
+  const design=consumerDecision?.design;
+  const memory=consumerDecision?.memory;
+  const decisionRule=design?[
+    '最终以 design.offer.front 为人群洞察，以 design.offer.invite 为品牌角色，程序会锁住这两句。其余栏不要重复这两句。coreStrategy 讲一个真实行为取舍，proposition 讲创意，actions 落实一个看得懂的视觉动作和品牌体验，必须互相衔接。不给媒介添加文字。绝不默认承诺服务、资源、独占功能或销量。',
+    '保留反证的事实限制及竞争对手，取舍以 design.review.delta 为准。advance 必须用 design.offer.scene 中映射真实心理的关键动作，保留旧稿以可见结果呼应品牌名的细节并落实 design.role，主张与画面必须保住这个动作的情感和特征，不可简化成普通功能演示。现场只用 design.offer.action，按 offer.control 检验。review.practice 是幕后验证，绝不让顾客模拟广告里的动作，idea 是未修正草稿，服务未经授权，不用于投放，原品牌动作的自选、核对和可见结果是本轮基础，coreStrategy 与主张保留品牌名、完整的品类用法和能在现场自己判断的细节，别让情绪遮掉商品。额外生活情境只是拟验证的创意。keep 延用原做法，open 只说可检验的最低目标。未选动作不许当作已承诺交付。不要把设想中的服务写进本期主张或执行。',
+    ...(memory?['本期画面最终按 memory.scene。原来的提案背景仅供追溯，不把两稿拼接。若 status 为 test，以 memory.line 为内部核心主张，三项动作明确出现 memory.cue 中的视觉关系，禁止让主角为广告摆出不必要的姿势。若 hold 只供核对。保留实物演示，不把远期设想、服务或模型投票当成结论。']:[])
+  ].join('\n'):'';
+  const context=JSON.stringify({carrier,requiredFaces,brief:project.brief,materials:inputs.texts,findings:rows,consumerDecision,
     handoffScope:project.research?.conditional ? project.research.next : undefined,researchAdvice:advice,gaps:project.research?.gaps ?? [],feedback:project.feedback ?? []});
   let correction='';
   const inputsFromClient=[project.brief,...(project.feedback ?? []).map(item=>item.text)].filter(Boolean).join('\n');
   const checkPrice=pendingPriceCheck(inputsFromClient,carrier);
   const packaging=['packaging','packaging+kv'].includes(carrier);
   const allowedUnits=packaging ? specifiedPackageArrangement(inputsFromClient) : 0;
-  const render = draft => {
+  const pin=source=>pinDesign(memory?.status==='test'?{...source,proposition:memory.line}:source,design);
+  const render = source => {
+    const draft=pin(source);
     const result=renderStrategy(draft,findings,eligible,carrier,requiredFaces);
+    if(consumerDecision){
+      const c=consumerDecision;
+      const o=c.opportunity;
+      if(o){
+        if(/[?？]/u.test(draft.insight))throw Error('人群洞察需说出原做法何时不够用，不能反问或复述客户问题。');
+        const cites=(group,item)=>item.refs.some(n=>group.findingNumbers.includes(n));
+        if(!cites(draft.opportunity,c.market)||!cites(draft.opportunity,c.competition)||!cites(draft.decision,c.audience))
+          throw Error('竞品资源与空隙须引用本轮消费判断已引的市场和竞品各至少一条，人群决策须引用本轮已引人群原件。');
+        result.body+=(c.brand?'\n\n## 商业机会（反证前的工作假设）\n':'\n\n## 商业机会（待验证）\n')+[
+          '- 要改变的行为　'+o.goal,'- 市场取舍　'+o.marketDecision,'- 同类取舍　'+o.competitionDecision,
+          '- 人群取舍　'+o.audienceDecision,'- 综合判断　'+o.inference,'- 优先争取　'+o.change,
+          '- 创意主张　'+o.proposition,'- 品牌记忆　'+o.signature,'- 替换检验　'+o.swap,'- 共同比较　'+o.measure
+        ].join('\n');
+      }
+      if(c.brand){
+        const opponent=c.brand.challenge.ref;
+        if(!draft.opportunity.findingNumbers.includes(opponent)) throw Error('竞品资源与空隙必须引用直接挑战本品的研究 '+opponent+'，连同市场和已引竞品。');
+        guardClaims([draft.brandRole,draft.proposition,draft.coreStrategy,draft.insight,...draft.actions,...draft.touchpoints.map(t=>t.action)].join(' '));
+        result.body+='\n\n'+brandSummary(c.brand);
+        if(design)result.body+='\n\n'+designSummary(design);
+        if(memory)result.body+='\n\n'+memorySummary(memory);
+      }
+      const lines=[['市场样本',c.market],[c.competition.refs.length===1?'同类单例':'竞品对比',c.competition],['人群证据',c.audience]];
+      result.body+=(c.brand?'\n\n## 原始消费判断（保留供核对，以同类复核后的取舍为准）\n':'\n\n## 消费判断（待验证）\n')+[
+        ...lines.map(([label,item])=>'- '+label+'　'+item.line+'（研究 '+item.refs.join('、')+'）'),
+        '- 证据边界　'+c.limit,'- 策略取舍　'+c.tradeoff,
+        '- 可能的替代办法　'+c.alternative,'- 选择时的顾虑　'+c.choice,'- 另一种解释　'+c.rival,
+        '- 简报原文　'+c.proof,'- 创意建议　'+c.move,'- 先核实顾客原本怎么选　'+c.probe,'- 再比较创意效果　'+c.test
+      ].join('\n');
+    }
     checkPrice?.(draft);
     if(packaging && [draft.coreStrategy,draft.insight,draft.brandRole,draft.proposition,
       ...draft.actions,...draft.touchpoints.map(t=>t.action)].some(line=>unsupportedOpeningClaims(line,inputsFromClient))) {
@@ -217,9 +278,9 @@ export async function makeStrategyOnePager({call,project,inputs,carrier,rules,on
   };
   let out;
   for (let attempt=0;attempt<2;attempt++) {
-    const response=await call(instruction+'\n'+priceArtworkRule+(packaging?'\n'+packageArtworkRule+'\n'+packageOpeningRule:'')+correction,inputs.images,schema,{rules,context,assignment:'依据本案简报和已核研究制定夜航一页策略。'});
+    const response=await call(instruction+'\n'+(carrier==='general'?'':'把三个动作围绕同一处可见关系组织。人刚做过的事能否从真实痕迹看出来？最有趣的变化本身要显出商品怎样帮到人。遮掉说明和笑脸、换一个同类品牌再看，若只剩装饰就重想。不能为了寓意牺牲用途、顾客原有办法的局限或已确认方向。')+'\n'+judgment+'\n'+decisionRule+'\n'+priceArtworkRule+(packaging?'\n'+packageArtworkRule+'\n'+packageOpeningRule:'')+correction,inputs.images,schema,{rules,context,assignment:'依据本案简报和已核研究制定夜航一页策略。'});
     try {
-      out=response.parsedOutput?.outcome ?? {};
+      out=pin(response.parsedOutput?.outcome ?? {});
       render(out);
       break;
     }
@@ -231,14 +292,14 @@ export async function makeStrategyOnePager({call,project,inputs,carrier,rules,on
   out=await compactStrategy(out,{call,project,carrier,render,onEvent,signal});
   // In auto mode, skip the extra blind-read + rewrite round trips (cuts 4 serial calls -> 1-2 calls).
   if (project.mode==='auto') {
-    await onEvent?.('自动模式已完成策略一页纸精简定稿');
+    if(!compactnessIssue(out,!!design))await onEvent?.('自动模式已完成策略一页纸精简定稿');
     return render(out);
   }
   return readStrategyPage(out,{call,render,onEvent,signal,brief:project.brief});
 }
 
 async function compactStrategy(out,{call,project,carrier,render,onEvent,signal}) {
-  const issue=compactnessIssue(out);
+  const issue=compactnessIssue(out,!!project.research?.decisionStudy?.design);
   if (!issue) return out;
   await onEvent?.('比稿负责人正在精简策略页标题、动作和触点');
   const draft=Object.fromEntries(Object.keys(publicFields).map(key=>[key,out[key]]));
@@ -246,13 +307,14 @@ async function compactStrategy(out,{call,project,carrier,render,onEvent,signal})
     const edit=await call('请作为同一负责人精简这份策略首页。'+issue+
       '保留原有策略取舍和事实限定，精简每个首页字段：核心策略约20–30字；洞察、角色、主张各一句；三个动作每条约15–25字，只保留画面中最重要的一处改变。'+
       '触点的 name 写原媒介或包装面，kind 须沿用原枚举；action 只补现场的一个阅读条件，一句约15–25字。把任何重复的镜头顺序从触点里删去。'+
-      '保留已确认给观众看的信息和位置。目标价留在约束，只有 Brief 明确要求露价时才保留价签和目标价原限定。每个属性须保留它修饰的对象，不把原来分属不同原料的属性拼成一个新词。尚未实测的购买动机要写成问题。来源、机位、字号等可留给底稿。输出 copy，字段结构见 schema。',
-      [],object({copy:object(publicFields)}),{editorial:true,rules:[],assignment:'修改既有策略文稿的客户可见文字。',context:JSON.stringify({carrier,brief:project.brief,draft,constraints:out.constraints})});
+      '保留已确认给观众看的信息和位置。目标价留在约束，只有 Brief 明确要求露价时才保留价签和目标价原限定。每个属性须保留它修饰的对象，不把原来分属不同原料的属性拼成一个新词。'+(project.research?.decisionStudy?.study?.opportunity?'洞察用有条件的事实或假设，把现有方法和未解决的一步说完整，禁止改成反问。不要让品牌主张变成操作说明。':'尚未实测的购买动机要写成问题。')+(project.research?.decisionStudy?.brand?'精简后保留两项理由。先在画面表现完整任务的范围、原办法的代价和看得见的处理结果，再让人亲手核实品牌细节。小小的体验样本不等于全部问题。品牌角色必须保留在同类中先试本品的理由，不作效果保证。':'')+'来源、机位、字号等可留给底稿。输出 copy，字段结构见 schema。',
+      [],object({copy:object(publicFields)}),{editorial:true,rules:[],assignment:'修改既有策略文稿的客户可见文字。',context:JSON.stringify({carrier,brief:project.brief,draft,constraints:out.constraints,品牌取舍:project.research?.decisionStudy?.design ? {品类:out.insight,品牌:out.brandRole,试法:project.research.decisionStudy.design.offer.action} : project.research?.decisionStudy?.brand?.decision})});
     const copy=edit.parsedOutput?.copy;
     if (copy && Object.keys(publicFields).every(key=>Object.hasOwn(copy,key))) {
       const edited={...out,...Object.fromEntries(Object.keys(publicFields).map(key=>[key,copy[key]]))};
       render(edited);
-      if (!compactnessIssue(edited)) return edited;
+      const pinned=pinDesign(edited,project.research?.decisionStudy?.design);
+      if (!compactnessIssue(pinned,!!project.research?.decisionStudy?.design)) return pinned;
     }
   } catch (error) {
     if (signal?.aborted) throw error;

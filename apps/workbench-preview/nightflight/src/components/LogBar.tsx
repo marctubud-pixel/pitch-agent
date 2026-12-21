@@ -8,6 +8,7 @@ import { STAGE_BY_ID } from '../data/project';
  */
 
 interface Props {
+  compact?: boolean;
   events: ExecutionEvent[];
   allEvents?: ExecutionEvent[];
   expanded: boolean;
@@ -29,7 +30,7 @@ const MARK: Record<ExecutionEvent['kind'], string> = {
 
 const VISIBLE = 5;
 
-export function LogBar({ events, allEvents, expanded, onToggle, mode, live, idleText, status }: Props) {
+export function LogBar({ compact, events, allEvents, expanded, onToggle, mode, live, idleText, status }: Props) {
   const [showTech, setShowTech] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const list = showTech && allEvents?.length ? allEvents : events;
@@ -135,7 +136,7 @@ export function LogBar({ events, allEvents, expanded, onToggle, mode, live, idle
         )}
 
         <div className="log-side">
-          {modeLabel && <span className="log-mode">{modeLabel}</span>}
+          {modeLabel && <span className="log-mode">{compact ? modeLabel.split(" · ")[0] : modeLabel}</span>}
           {hasEvents && (
             <button type="button" className="log-toggle" onClick={onToggle} aria-expanded={expanded}>
               {expanded ? '收起记录 ▴' : '展开记录 ▾'}

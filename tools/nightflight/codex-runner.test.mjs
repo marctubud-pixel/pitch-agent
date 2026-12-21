@@ -318,9 +318,12 @@ process.stdin.on('end',()=>{
    fs.writeFileSync(path.join(folder,'exec-'+id+'.png'),output);
  }
  const invalidOnce=path.join(home,'invalid-once');
- if(fs.existsSync(invalidOnce) && input.includes(fs.readFileSync(invalidOnce,'utf8'))){
-   fs.unlinkSync(invalidOnce);body={items:[]};
- }
+ // Concurrent readers share a single failure token. Only the one that consumes it fails.
+ try {
+   if(input.includes(fs.readFileSync(invalidOnce,'utf8'))){
+     fs.unlinkSync(invalidOnce);body={items:[]};
+   }
+ } catch (err) { if(err.code!=='ENOENT') throw err; }
  fs.writeFileSync(args[args.indexOf('-o')+1],args.includes('--output-schema')?JSON.stringify(body):'茶园晨雾概念稿');
  console.log('{"type":"turn.completed"}');
 });`;

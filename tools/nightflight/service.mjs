@@ -1,3 +1,10 @@
+import {reviewTasks} from './review-tasks.mjs';
+import {revisitRoutes} from './finish-edits.mjs';
+import {lockIdentity,focusDelivery,parts} from './focus-contract.mjs';
+import {decisionOpinionKey,readDecision} from './decision-insight.mjs';
+import {fullIntact,completeReview} from './full-contract.mjs';
+import {evidence,fusionName,originalName} from './creative-team-publication.mjs';
+import {runTeamProject} from './creative-team.mjs';
 import {macroResearchGaps,pickAutoVisualAdoption} from './auto-pipeline.mjs';
 import {automaticResearchGaps,hasCategoryImage} from './research-sources.mjs';
 import {validBriefScope} from './brief-intake.mjs';
@@ -156,6 +163,11 @@ function researchHandoff(report, project) {
 // cannot run another automatic round or repeat a question the customer has already answered.
 function continueResearch(p, archived = false) {
   if (p.research.question || p.researchFollowup) {
+    if(p.fullProposal && p.mode==='auto' && !p.researchOnly && macroResearchGaps(p.research,p).length) {
+      p.status='waiting';
+      note(p,'补查后仍缺外部依据，请补充可核对的资料。'+p.research.next);
+      return;
+    }
     if (p.mode==='auto' && !p.researchOnly && p.research?.findings?.length) {
       p.research.conditional = true;
       p.stage = 'strategy';
@@ -206,6 +218,7 @@ function publicView(p) {
       const deck=v.artifacts.some(a=>a.kind==='pptx');
       const ready=snapshot?.format===1 && snapshot.id && snapshot.digest && snapshot.extra;
       const label=!ready ? '旧稿' : snapshot.extra.status==='failed' ? '中断前进度' :
+        snapshot.extra.focus ? snapshot.extra.focus.key+' 案 · '+({locked:'已选定',pending:'修改中',review:'待你确认',blocked:'待处理',accepted:'已定稿'}[snapshot.extra.focus.state]||'待复核') :
         snapshot.legacyDeck ? '旧版排版 · 待核验' :
         snapshot.cleared ? (v.finalReview?.acceptedAt ? '已验收' : '已生成') :
         v.finalReview?.outcome==='blocked' ? '必改项待处理' :
@@ -246,7 +259,7 @@ const mime = {
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
 
-export function createNightflight({ root, runStage, runLayout, runManuscript, brainstormEngine, brainstormCatalog }) {
+export function createNightflight({ root, visualLibrary, prepareFullStage, runCreativeTeam = runTeamProject, runStage, runLayout, runManuscript, brainstormEngine, brainstormCatalog }) {
   root = resolve(root);
   const view = p => ({...publicView(p), delivery:deliveryFor(p), canWriteManuscript:typeof runManuscript === 'function'});
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -332,9 +345,49 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
   }
   // Derive clearance from the active files. Restoring history never grants
   // clearance to a different deck, even if the old workflow ended at "done".
+  function fullDelivery(p,decks) {
+    const team=p.creativeTeam,audit=team?.audit;
+    const stale={state:'stale',cleared:false,reason:'提案、采用原件或审读记录已变化，请核对原件。'};
+    const files=new Map(p.artifacts.map(f=>[f.name,f]));
+    const checked=new Map();
+    function digest(name) {
+      if(!checked.has(name)){
+        const file=files.get(name);
+        const value=file && fileDigest(p,file);
+        checked.set(name, value && file.storedHash===value ? value : null);
+      }
+      return checked.get(name);
+    }
+    if(decks.length!==3 || !fullIntact(team?.routes,digest)) return stale;
+    if(p.focus)return focusDelivery(p,digest);
+    if(!audit) return {state:'draft',cleared:false,reason:p.error||'三套提案已排版，等待终审。'};
+    if(!audit.outputs?.length || !audit.outputs.every(o=>o.sha256 && o.sha256===digest(o.name))) return stale;
+    if(audit.blocked) return {state:'blocked',cleared:false,reason:team.progress};
+    if(!audit.refined || !['waiting','done'].includes(p.status)) return {state:'draft',cleared:false,reason:team.progress};
+    const name='终审记录.json',report=files.get(name);
+    const sha256=digest(name);
+    if(!sha256 || !report.text || hash(report.text)!==sha256 || !p.artifacts.every(f=>digest(f.name)))return stale;
+    try {
+      const proof=JSON.parse(report.text);
+      if((audit.protocol!==undefined && proof.protocol!==audit.protocol) || !completeReview(team.routes,proof,digest) ||
+        !proof.outputs?.length || !proof.outputs.every(o=>o.sha256 && o.sha256===digest(o.name)))return stale;
+    } catch { return stale; }
+    if(p.status==='done')return audit.acceptedAt && audit.acceptedReport===sha256
+      ? {state:'accepted',cleared:true,reason:'提案人已验收当前三套提案。'} : stale;
+    return {state:'review',cleared:false,reason:'三套提案已复验，等你确认。'};
+  }
   function deliveryFor(p) {
     const decks=p.artifacts.filter(a=>a.stage==='layout' && a.kind==='pptx');
     if (!decks.length && p.stage!=='final') return undefined;
+    if (p.fullProposal && p.stage==='final') return fullDelivery(p,decks);
+    if (p.creativeTeam && p.stage==='final') {
+      const team=p.creativeTeam;
+      const refs=team.routes?.flatMap(route=>[route.kv,route.pptx,...route.slides.map(s=>s.preview)]) ?? [];
+      const intact=team.routes?.length===3 && decks.length===3 && refs.length===27 &&
+        refs.every(name=>{const a=p.artifacts.find(a=>a.name===name);return a?.storedHash && a.storedHash===fileDigest(p,a)});
+      return intact ? {state:'unverified',cleared:false,reason:'三套提案已生成，文件与预览已核对。创意复核不能代替三岗终审，供内部审看。'} :
+        {state:'stale',cleared:false,reason:'提案文件缺失或已变化，请核对原件。'};
+    }
     const r=p.finalReview;
     const hold=(state,reason)=>({state,reason,cleared:false});
     if (p.stage!=='final' || p.status==='running' || p.status==='failed')
@@ -416,6 +469,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
     const cleared=extra.status==='done' && deliveryFor({...p,...overrides})?.cleared===true;
     const manifest={format:1,id:randomUUID(),extra,legacyHashes,cleared,legacyDeck:legacyDeck(p)};
     version.snapshot={...manifest,digest:versionDigest(p,version,manifest)};
+    return manifest.id;
   }
   function restoreVersion(p,id) {
     check(!p.claim && !jobs.has(p.id) && p.status!=='running','项目运行中，请等待本轮完成后再恢复',409);
@@ -487,7 +541,88 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
           note(p, '开始' + labels[stages.indexOf(p.stage)]);
           save(p);
           dir = mkdtempSync(join(root, id, 'attempt-'));
+          if (p.creativeTeam && !p.fullProposal) {
+            const active = () => {
+              abort.signal.throwIfAborted();
+              const current=get(id);
+              check(!closing && current?.claim===claim && current.status==='running','任务已暂停或已变更',409);
+              return current;
+            };
+            const onEvent = ({stageId,text}) => {
+              const current=active();
+              check(stages.includes(stageId) && typeof text==='string','创意团队进度无效');
+              current.stage=stageId;
+              current.creativeTeam.progress=text.slice(0,1200);
+              note(current,current.creativeTeam.progress);
+              save(current);
+            };
+            const storeTeamItem = (project,item) => {
+              const name=filename(item.name);
+              const digest=item.sha256 ?? hash(item.bytes);
+              const existing=project.artifacts.find(a=>a.name===name);
+              if(existing) {
+                check(existing.storedHash===digest && fileDigest(project,existing)===digest,'已保存的团队产物发生变化，请保留原项目重新建案');
+                return;
+              }
+              const file=storeFile(project,name,item.bytes??item.path,item.kind);
+              unpublished.add(disk(project,file.storageKey));
+              check(file.storedHash===digest,'复制期间提案内容发生变化');
+              project.artifacts.push({...file,stage:item.stage,...(item.kind==='text'?{text:item.bytes.toString('utf8')}:{})});
+            };
+            const onPartial=({summary,candidate,votes,decision,fusion,reviews})=>{
+              const current=active(), team=current.creativeTeam;
+              if(summary) {
+                for(const item of evidence(current.brief,summary)) storeTeamItem(current,item);
+                team.identity={brand:summary.brand,product:summary.product};
+                team.strategy=summary.strategy;
+                team.insight=summary.insight;
+              }
+              if(candidate) {
+                const {id,title,idea}=candidate;
+                const file=originalName(id);
+                storeTeamItem(current,{...candidate,name:file,stage:'visual',kind:'image'});
+                team.candidates??=[];
+                if(!team.candidates.some(c=>c.id===id)) team.candidates.push({id,title,idea,file});
+                team.candidates.sort((a,b)=>a.id.localeCompare(b.id));
+              }
+              if(votes) [team.brand,team.shopper]=votes;
+              if(decision) team.decision=decision;
+              if(fusion) {
+                storeTeamItem(current,{...fusion,name:fusionName,stage:'visual',kind:'image'});
+                team.fusion=fusionName;
+              }
+              if(reviews) team.reviews=reviews;
+              save(current);
+              unpublished.clear();
+            };
+            const completedKey=p.attemptKey;
+            const result=await runCreativeTeam({brief:p.brief,dir,signal:abort.signal,onEvent,onPartial,
+              checkpointDir:join(root,id,'.call-checkpoints',completedKey)});
+            const live=active();
+            const names=new Set();
+            for (const item of result.files) {
+              check(!names.has(item.name) && stages.includes(item.stage),'重复或无效的团队文件');
+              names.add(item.name);
+              storeTeamItem(live,item);
+            }
+            live.creativeTeam=result.team;
+            live.stage='final';
+            live.status='waiting';
+            live.error=null;
+            live.owner=null;
+            live.claim=null;
+            delete live.attemptKey;
+            note(live,live.creativeTeam.progress);
+            save(live);
+            unpublished.clear();
+            prune();
+            rmSync(join(root,id,'.call-checkpoints',completedKey),{recursive:true,force:true});
+            claim=null;
+            break;
+          }
           const input = publicView(p);
+          // Bind the same upstream revision without sharing feedback across stage boundaries.
+          input.decisionOpinionKey=decisionOpinionKey(p);
           input.feedback=p.feedback.filter(f=>f.stage===p.stage && f.version===(p.stageVersions?.[p.stage] || 0));
           if (p.stage==='layout' || p.pendingDeckStyle) input.previousLayoutChanges=p.layoutChanges || [];
           if (p.pendingDeckStyle) input.feedback=[];
@@ -577,6 +712,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
             });
             input[type] = records.map((record) => {
               const path = join(dir, filename(record.name));
+              if(p.fullProposal && record.storedHash) check(fileDigest(p,record)===record.storedHash,'上游文件已变化，请先核对 '+record.name,422);
               copyFileSync(disk(p, record.storageKey), path, constants.COPYFILE_EXCL);
               return { name: record.name, kind: record.kind, stage: record.stage, text: record.text, visual:record.visual, ...(p.visualAdoption?.artifacts?.includes(record.storageKey) ? {adoptedForLayout:true} : {}), visualOnly:record.visualOnly, renderPage:record.renderPage, ...(record.strategyHash ? {strategyHash:record.strategyHash} : {}), path };
             });
@@ -662,6 +798,73 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
             checkpointDir: join(root,id,'.call-checkpoints',p.attemptKey),
             signal: abort.signal,
           };
+          if (p.fullProposal && p.focus && p.stage==='final') {
+            check(p.focus.state==='pending','当前选定稿没有待执行意见',409);
+            const {reviseFocused}=await import('./focused-revision.mjs');
+            await prepareFullStage?.(job);
+            const result=await reviseFocused(job);
+            abort.signal.throwIfAborted();
+            const current=get(id);
+            check(current?.claim===claim && current.status==='running' && current.focus?.pin===p.focus.pin &&
+              current.focus.round===p.focus.round && deliveryFor(current).state!=='stale','选定稿或原件已变更',409);
+            for (const item of result.files) {
+              const name=filename(item.name);
+              check(!current.artifacts.some(a=>a.name===name),'文件名重复 '+name,422);
+              const file=storeFile(current,name,item.bytes??item.path,item.kind);
+              unpublished.add(disk(current,file.storageKey));
+              check(file.storedHash===item.sha256,'验收结果与交付文件不符',422);
+              current.artifacts.push({...file,stage:'final',focusRound:current.focus.round,
+                ...(item.kind==='text'?{text:item.bytes.toString('utf8')}:{})});
+            }
+            current.focus=result.focus;
+            current.status='waiting';current.claim=null;current.owner=null;current.error=null;
+            delete current.attemptKey;
+            check(deliveryFor(current).state===result.focus.state,'本次验收凭据与选定稿不符',422);
+            note(current,result.focus.result.reason);
+            save(current);unpublished.clear();prune();
+            rmSync(job.checkpointDir,{recursive:true,force:true});
+            claim=null;
+            continue;
+          }
+          if (p.fullProposal && ['visual','layout','final'].includes(p.stage)) {
+            const {runFullStage}=await import('./full-proposal.mjs');
+            await prepareFullStage?.(job);
+            const result=await runFullStage(job,p.stage==='visual' && !p.kvSprint ? await visualLibrary?.(job) : undefined);
+            abort.signal.throwIfAborted();
+            const current=get(id);
+            check(current?.claim===claim && current.status==='running','项目已变更',409);
+            check(result.stage===p.stage && result.files?.length,'阶段没有可登记的交付物',422);
+            if (p.stage==='final') {
+              if(result.refined){
+                protectVersion(current,{status:'failed',error:'已恢复终审中间版。可重试当前阶段继续返修和复验。',attemptKey:undefined});
+                current.artifacts=current.artifacts.filter(a=>!['layout','final'].includes(a.stage));
+              } else protectVersion(current,{status:'failed',error:'已恢复排版稿，重试可再次终审。'});
+            }
+            for (const item of result.files) {
+              const name=filename(item.name);
+              check(!current.artifacts.some(a=>a.name===name),'重复的提案文件名 '+name,422);
+              const file=storeFile(current,name,item.bytes??item.path,item.kind);
+              unpublished.add(disk(current,file.storageKey));
+              check(file.storedHash===item.sha256,'提案原件身份不匹配',422);
+              current.artifacts.push({...file,stage:result.refined && item.stage==='layout'?'layout':p.stage,...(item.kind==='text'?{text:item.bytes.toString('utf8')}:{})});
+            }
+            if (!current.kvSprint) current.creativeTeam=result.team;
+            if (current.kvSprint) current.status='done';
+            else if (p.stage==='final') {
+              current.status=(result.hold || (result.refined && !result.next))?'waiting':'running';
+            } else current.stage=stages[stages.indexOf(p.stage)+1];
+            current.error=null;
+            current.claim=null;
+            current.owner=null;
+            delete current.attemptKey;
+            note(current,result.team.progress);
+            save(current);
+            unpublished.clear();
+            prune();
+            rmSync(job.checkpointDir,{recursive:true,force:true});
+            claim=null;
+            continue;
+          }
           let draftArtifacts=[];
           if (p.stage==='layout' && p.layoutFromManuscript && !p.layoutDraftOnly && !manuscriptArtifact(input.artifacts)) {
             check(typeof runManuscript==='function','请配置夜航文字及读图 API 后编稿',409);
@@ -681,8 +884,11 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
           if (p.researchDigestOnly) {
             const digest = validateResearchDigest(result.researchDigest,live.research.findings);
             const strategyAdvice = validateStrategyAdvice(result.strategyAdvice,digest);
+            readDecision(result.decisionStudy,live);
             archiveVersion(live);
             live.research = {...live.research,digest,strategyAdvice};
+            if(result.decisionStudy)live.research.decisionStudy=result.decisionStudy;
+            else delete live.research.decisionStudy;
             delete live.researchDigestOnly;
             delete live.research.digestPending;
             if (live.mode==='auto' && macroResearchGaps(live.research,live).length) {
@@ -707,6 +913,16 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
           }
           const needsBriefInput=p.stage==='brief' && live.briefScope.status!=='accepted';
           check(Array.isArray(result.artifacts) && (needsBriefInput ? result.artifacts.length===0 : result.artifacts.length>0), '这一阶段没有交回文件', 422);
+          if(p.stage==='strategy' && result.decisionStudy) {
+            readDecision(result.decisionStudy,live);
+            live.research={...live.research,decisionStudy:result.decisionStudy};
+          }
+          if(p.fullProposal && p.stage==='strategy' && result.strategicRoutes) {
+            const {validateHandoff}=await import('./route-strategy.mjs');
+            live.strategicRoutes=validateHandoff(result,live.research.findings,live.research.decisionStudy?.study?.opportunity);
+            live.strategyChecks=result.strategyChecks;
+            note(live,'三条策略已完成交叉检查，分别交给文案与视觉。');
+          }
           if (p.stage === 'copy') {
             const names = result.directions;
             const review = result.copyReview;
@@ -927,11 +1143,21 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
         for (const path of unpublished) rmSync(path,{force:true});
         const p = get(id);
         if (p && p.claim === claim) {
+          const transient=/ETIMEDOUT|EAI_AGAIN|ECONNRESET|socket hang up|TIMEOUT|NETWORK_ERROR|SERVER_ERROR|temporarily unavailable/i.test(String(error.message));
+          if(p.fullProposal && transient && !closing && !abort.signal.aborted && p.retriedStep!==p.attemptKey){
+            p.retriedStep=p.attemptKey;
+            p.claim=null;p.owner=null;
+            note(p,'连接中断，将从当前步骤的已保存记录自动重试一次。');
+            save(p);
+            if(dir)prune(dir);
+            return;
+          }
           if (p.researchDigestOnly && !p.research?.digest) p.research.digestPending = true;
+          const retryDigest=p.fullProposal && p.researchDigestOnly;
           p.status = p.pendingDeckStyle ? (p.pendingDeckStyle.returnStatus || 'waiting')
-            : p.researchDigestOnly ? 'waiting' : 'failed';
+            : p.researchDigestOnly && !retryDigest ? 'waiting' : 'failed';
           delete p.pendingDeckStyle;
-          delete p.researchDigestOnly;
+          if(!retryDigest)delete p.researchDigestOnly;
           p.claim = null;
           p.owner = null;
           p.error = String(error.message).slice(0, 1800);
@@ -958,10 +1184,11 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
         p.claim = null;
         p.owner = null;
         if (p.researchDigestOnly && !p.research?.digest) p.research.digestPending = true;
+        const retryDigest=p.fullProposal && p.researchDigestOnly;
         p.status = p.pendingDeckStyle ? (p.pendingDeckStyle.returnStatus || 'waiting')
-          : p.researchDigestOnly ? 'waiting' : 'failed';
+          : p.researchDigestOnly && !retryDigest ? 'waiting' : 'failed';
         delete p.pendingDeckStyle;
-        delete p.researchDigestOnly;
+        if(!retryDigest)delete p.researchDigestOnly;
         p.error = '本地服务已重启，请核对已保存的结果后重试当前阶段。';
         note(p, p.error);
         save(p);
@@ -1006,7 +1233,19 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
     const kind = input.proposalKind;
     check(kind === undefined || ['packaging', 'kv'].includes(kind), '提案类型无效');
     const options = normalizeOutlineOptions(kind, input.outlineOptions);
+    check(input.creativeTeam===undefined || typeof input.creativeTeam==='boolean','创意团队选项无效');
+    if (input.creativeTeam) {
+      check(input.mode==='auto' && brief && !attachments.length && !input.researchOnly && kind!=='packaging' &&
+        !options.include.length && !options.singleTouchpoint,'创意团队仅支持全自动文字简报的 KV 提案，附件、包装和自定义大纲请使用常规模式');
+    }
+    check(input.fullProposal===undefined || typeof input.fullProposal==='boolean','完整提案选项无效');
+    check(input.kvSprint===undefined || (typeof input.kvSprint==='boolean' && (!input.kvSprint || input.fullProposal===true)),'十稿试选只适用于全自动文字 KV');
+    if (input.fullProposal) check(input.mode==='auto' && !input.creativeTeam && !input.researchOnly &&
+      kind==='kv' && brief && !attachments.length && !options.include.length && !options.singleTouchpoint,'完整创意提案需要全自动文字 KV');
     const config = {
+      ...(input.fullProposal ? {fullProposal:true} : {}),
+      ...(input.kvSprint ? {kvSprint:true} : {}),
+      ...(input.creativeTeam ? {creativeTeam:{version:1,progress:'已接收创意团队任务'}} : {}),
       ...(input.researchOnly===true ? {researchOnly:true} : {}),
       ...(kind ? { proposalKind: kind } : {}),
       ...(options.include.length || options.singleTouchpoint ? { outlineOptions: options } : {}),
@@ -1066,8 +1305,22 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
     p.artifacts=p.artifacts.filter(a=>stages.indexOf(a.stage)<start || keepDraft && a.stage==='layout' && isManuscriptSupport(a.name));
     if (target==='brief') delete p.briefScope;
     if (start<=1) { p.research=null; p.researchOnly=false; p.researchFollowup=false; p.researchQuestionAnswered=false; delete p.researchDigestOnly; }
+    if (start<=2) {
+      delete p.strategicRoutes; delete p.strategyChecks;
+      if(p.research?.decisionStudy){
+        const {decisionStudy,...research}=p.research;
+        p.research=research;
+      }
+    }
     if (start<=3) { delete p.copyHandoff; p.copyReview=null; p.directions=[]; p.choice=null; }
     if (start<=4) {p.visualAdoption=null; p.layoutChanges=[]; delete p.layoutDraftOnly; delete p.layoutMaterialsOnly;delete p.layoutFromManuscript;}
+    if (p.fullProposal && p.creativeTeam) {
+      if(start<=4) delete p.creativeTeam;
+      else {
+        if (start===5) delete p.creativeTeam.routes;
+        delete p.creativeTeam.audit;
+      }
+    }
     if (start<4) p.visualRevisions=0;
     p.stage=target; p.error=null;
     delete p.finalReturn;
@@ -1080,7 +1333,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
     const text=(input.text || '').trim();
     check(typeof text === 'string' && text.length <= 64000, '消息过长');
     const attachments = input.attachments ?? [];
-    const commandHash = hash(JSON.stringify([kind, text, attachments, input.expectedRevision, ...(input.researchOnly === true ? [true] : []), ...['targetStage','candidateIds','overrideReason','draftOnly','materialsOnly'].filter(k=>input[k]!==undefined).map(k=>[k,input[k]])]));
+    const commandHash = hash(JSON.stringify([kind, text, attachments, input.expectedRevision, ...(input.researchOnly === true ? [true] : []), ...['targetStage','candidateIds','overrideReason','draftOnly','materialsOnly','route','receipt'].filter(k=>input[k]!==undefined).map(k=>[k,input[k]])]));
     if (opId) {
       check(safeId.test(opId) && !Object.hasOwn(Object.prototype, opId), '动作编号无效');
       if (Object.hasOwn(p.commands, opId)) {
@@ -1088,11 +1341,76 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
         return p;
       }
     }
-    if (kind==='restore_version' || (['message','retry'].includes(kind) && input.expectedRevision!==undefined) || kind==='confirm_brief' || kind === 'research_digest' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind==='accept_final' || (kind==='deck_style' && input.expectedRevision!==undefined))
+    const scoped=['lock_route','unlock_route','revise_route','accept_route'].includes(kind);
+    if (scoped || (p.focus && kind!=='pause') || kind==='restore_version' || (['message','retry'].includes(kind) && input.expectedRevision!==undefined) || kind==='confirm_brief' || kind === 'research_digest' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind==='accept_final' || (kind==='deck_style' && input.expectedRevision!==undefined))
       check(input.expectedRevision === p.revision, '项目版本已更新，请查看最新结果再决定', 409);
     if (p.stage==='brief' && p.briefScope && p.briefScope.status!=='accepted' && ['confirm_brief','retry'].includes(kind))
       check(false,'请先补充或重新描述提案需求',409);
-    if (kind==='restore_version') {
+    if (p.kvSprint && p.status==='done') check(['restore_version','pick_kv'].includes(kind),'十稿试选已完成，请在选图页查看原件',409);
+    if (p.creativeTeam && !p.fullProposal) check(['pause','retry','restore_version'].includes(kind),'创意团队项目请使用专属选稿与提案面板',409);
+    if(p.focus)check(['pause','restore_version','unlock_route','revise_route','accept_route'].includes(kind)||
+      (kind==='retry'&&p.focus.state==='pending'),'本次只修改选定稿，请在选定稿提交意见或先回到三案。',409);
+    if(kind==='pick_kv'){
+      check(p.kvSprint && p.status==='done' && p.stage==='visual' && !p.claim &&
+        opId && input.expectedRevision===p.revision,'请在本次十稿完成后刷新再选',409);
+      const ids=input.candidateIds;
+      check(Array.isArray(ids) && ids.length<=10 && new Set(ids).size===ids.length &&
+        ids.every(id=>typeof id==='string' && /^(0[1-9]|10)$/.test(id) &&
+          p.artifacts.some(a=>a.stage==='visual' && a.kind==='image' && a.name==='KV-'+id+'.png')) &&
+        (!text || ids.includes(text)) && Array.isArray(attachments) && attachments.length===0,'请从本版原件中选择，深化稿必须在讨论稿内');
+      p.kvSelection={ids,lead:text};
+    }else if(scoped){
+      check(opId && p.fullProposal && p.stage==='final' && !p.claim && ['waiting','done','failed'].includes(p.status) &&
+        Array.isArray(attachments)&&!attachments.length&&!input.targetStage,'请等待出稿完成，选定稿仅接收文字意见。',409);
+      const route=p.creativeTeam?.routes?.find(r=>r.key===input.route);
+      check(route && (kind==='lock_route'?!p.focus:p.focus?.key===input.route),'请核对已选方案',409);
+      if(kind==='unlock_route'){
+        restoreVersion(p,p.focus.origin);
+        note(p,'已回到三案原稿。选定稿仍在历史版本中。');
+      }else{
+        const status=deliveryFor(p);
+        check(status && status.state!=='stale','原件或审读记录发生变化',409);
+        if(kind==='lock_route'){
+          check(route.plan && route.direction?.design && p.creativeTeam.audit?.refined &&
+             p.artifacts.some(a=>a.name==='终审记录.json') && p.artifacts.every(a=>a.storedHash && fileDigest(p,a)===a.storedHash),
+             '需要本版完整终审记录和三案原件',409);
+          const pin=lockIdentity(p,n=>p.artifacts.find(f=>f.name===n).storedHash);
+          const origin=protectVersion(p);
+          check(origin,'原件未能保存，请先核对文件',409);
+          p.focus={key:route.key,pin,origin,state:'locked',round:0};
+          p.status='waiting';p.error=null;delete p.attemptKey;
+          note(p,'已锁定 '+route.key+' 案「'+route.theme+'」。三案原稿已保存。');
+        }else if(kind==='revise_route'){
+          check(p.status==='waiting' && ['locked','review','blocked'].includes(p.focus.state),'当前稿不能接收新意见',409);
+          check(text && text.length<=5000 && parts(text).length<=24,'请一次写入 1 至 24 条意见，合计不超过 5000 字。');
+          check(protectVersion(p),'未能保存修改前的版本',409);
+          let request=text;
+          if(p.focus.state==='review'&&status.state==='review'){
+            const record=JSON.parse(p.artifacts.find(a=>a.name===p.focus.result.receipt).text);
+            const tasks=reviewTasks(text,p.focus.result.book,record.log);
+            if(tasks&&tasks.length<=5000&&parts(tasks).length<=24)request=tasks;
+          }
+          p.focus={...p.focus,round:p.focus.round+1,request,state:'pending'};
+          p.feedback.push({stage:'final',version:p.stageVersions?.final||0,at:now(),source:'user',text});
+          p.status='running';p.error=null;delete p.attemptKey;
+          note(p,'仅修改 '+route.key+' 案，完成后逐条验收。');
+        }else{
+          check(p.focus.state==='review' && status.state==='review' && input.receipt===p.focus.result.sha256,
+            '需要意见逐条通过、选定稿复验通过，并确认当前验收记录。',409);
+          check(protectVersion(p),'未能保护验收前版本',409);
+          p.focus.state='accepted';p.focus.accepted=input.receipt;p.focus.acceptedAt=now();
+          p.status='done';note(p,'已确认 '+route.key+' 案定稿，其他两案保留原稿。');
+        }
+      }
+    } else if (kind==='pause') {
+      if (input.expectedRevision!==undefined) check(Number.isInteger(input.expectedRevision) && input.expectedRevision<=p.revision && input.expectedRevision>=(p.creativeTeam?.startedAtRevision ?? 1),'已切换任务，请刷新后再暂停',409);
+      check((p.fullProposal || p.creativeTeam) && p.status==='running','仅能暂停运行中的创意团队',409);
+      p.status='failed';
+      p.error='已暂停。重试将复用已保存的结果，正在生成的请求可能已计入用量。';
+      p.claim=null;
+      p.owner=null;
+      note(p,p.error);
+    } else if (kind==='restore_version') {
       check(typeof opId==='string' && opId && text && Array.isArray(attachments) && !attachments.length,'请指定版本和恢复操作编号');
       restoreVersion(p,text);
     } else if (kind==='confirm_brief') {
@@ -1155,7 +1473,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       p.status='running';
       note(p,'用户确认本版逐页稿，开始排版');
     } else if (kind === 'research_digest') {
-      check(!p.claim && p.stage === 'research' && p.status === 'waiting' && p.research?.ready && !p.research.sections,'没有等待交接的已核研究结果',409);
+      check(!p.claim && p.stage === 'research' && p.status === 'waiting' && p.research?.ready && (!p.research.sections || p.research.digestPending),'没有等待交接的已核研究结果',409);
       p.researchDigestOnly = true;
       p.status = 'running';
       note(p,'开始从当前已核研究发现重新编辑摘要');
@@ -1196,6 +1514,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       p.error = null;
       p.research = null;
       p.copyReview = null; delete p.copyHandoff;
+      if(p.fullProposal) delete p.creativeTeam;
       p.layoutChanges=[]; p.visualRevisions=0; delete p.finalReturn; delete p.finalReview;
       delete p.awaitingLayoutReview; delete p.deckStyle;
       p.directions = [];
@@ -1235,6 +1554,28 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       p.status = 'running';
       p.error = null;
       note(p, '切换提案版式风格为「' + DECK_STYLE_LABELS[text] + '」，正在本地重排');
+    } else if (kind==='refine_full') {
+      check(p.fullProposal && p.stage==='final' && p.status==='waiting' && !p.claim && input.expectedRevision===p.revision &&
+        p.creativeTeam?.audit && !p.creativeTeam.audit.hold && !p.focus && deliveryFor(p).state!=='stale','没有可精修的三套提案',409);
+      if(p.creativeTeam.audit.refined){
+        const report=p.artifacts.find(a=>a.name==='终审记录.json');
+        check(opId&&input.receipt===report?.storedHash&&deliveryFor(p).state==='review'&&!text&&!attachments.length,'复验记录已更新或含额外意见',409);
+        const remaining=revisitRoutes(JSON.parse(report.text),p.creativeTeam.routes,p.research?.findings);
+        check(remaining.length&&protectVersion(p),'没有可继续精修的同版任务',409);
+        p.creativeTeam.audit.revisit=report.storedHash;
+      }
+      p.status='running';
+      note(p,p.creativeTeam.audit.revisit?'保留复验原件，按剩余建议定向精修。':'保留三岗首审，按权限精修后复核');
+    } else if (kind==='accept_final' && p.fullProposal) {
+      check(p.stage==='final' && p.status==='waiting' && !p.claim && text==='验收当前三套提案' &&
+        deliveryFor(p)?.state==='review','本次需要核对三套完整提案及其复验记录',409);
+      protectVersion(p);
+      const team=p.creativeTeam;
+      team.audit.acceptedAt=now();
+      team.audit.acceptedReport=p.artifacts.find(f=>f.name==='终审记录.json').storedHash;
+      p.status='done';
+      team.progress='提案人已验收当前三套提案。';
+      note(p,team.progress);
     } else if (kind === 'accept_final') {
       const review=p.finalReview;
       const current=p.artifacts.findLast(a=>a.stage==='layout' && a.kind==='pptx');
@@ -1254,16 +1595,21 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
       delete p.finalReturn;
       p.status = 'running';
       p.error = null;
+      if(p.creativeTeam&&!p.focus) p.creativeTeam.startedAtRevision=p.revision+1;
       note(p, '用户重试当前阶段');
     } else if (kind === 'message') {
       check(p.status!=='running','当前阶段运行中，请在完成后发送修改意见',409);
       const reviseStrategy=input.targetStage==='strategy' && stages.indexOf(p.stage)>stages.indexOf('strategy') && p.artifacts.some(a=>a.stage==='strategy');
       const caseB=p.stage==='final' && p.status==='waiting' && p.finalReview?.protocol===finalProtocol;
-      const target=p.status==='done' || reviseStrategy || caseB ? input.targetStage ?? (caseB && p.finalReview.outcome==='blocked' ? p.finalReview.returnStage : 'layout') : p.stage;
+      const fullFinal=p.fullProposal && p.stage==='final' && p.status==='waiting';
+      const target=p.status==='done' || reviseStrategy || fullFinal || caseB ? input.targetStage ?? (caseB && p.finalReview.outcome==='blocked' ? p.finalReview.returnStage : 'layout') : p.stage;
       check(stages.includes(target) && (!input.targetStage || input.targetStage===target),'返工阶段无效');
       const visual=target==='visual';
       check(!visual || (p.visualRevisions || 0)<3,'视觉修改已达三次，请先确认现有稿件',409);
       check(!visual || p.attachments.length + attachments.length <= 32,'视觉资料累计最多 32 个附件');
+      if (p.fullProposal && stages.indexOf(target)>=4 && attachments.length) {
+        check(visual && attachments.every(a=>/\.(png|jpe?g|webp)$/i.test(a.name)), '视觉修改可附参考图。其他补充材料请从简报或研究重新提交。');
+      }
       const files=parseAttachments(attachments,[...p.artifacts,...p.attachments],visual ? 'visual' : 'project');
       check(text || files.length,'请输入意见或添加文件');
       revise(p,target,text);
@@ -1275,6 +1621,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
     } else check(false, '未知操作');
     if (opId) p.commands[opId] = commandHash;
     save(p);
+    if (kind==='pause') jobs.get(p.id)?.abort();
     if (p.status === 'running') schedule(p.id);
     return p;
   }
@@ -1331,6 +1678,7 @@ export function createNightflight({ root, runStage, runLayout, runManuscript, br
           (x) => x.storageKey === parts[4],
         );
         check(a, '文件不存在', 404);
+        if(p.creativeTeam)check(a.storedHash && fileDigest(p,a)===a.storedHash,'文件已变化，请核对原件',409);
         const type = mime[extname(a.name).toLowerCase()] ?? 'application/octet-stream';
         res.writeHead(200, {
           'Content-Type': type,

@@ -170,6 +170,46 @@ export interface ResearchImage {
   rationaleAttachment?: string;
   takeaway?: string;
 }
+type EvidenceChoice = { line: string; refs: number[] };
+type MemoryJudgment = '甲' | '乙' | '相当' | '都不足';
+export type BrandMemory = {
+  status: 'test' | 'keep' | 'unstable' | 'hold';
+  plan: {
+    retain: string; anchor: string; moment: string; line: string; cue: string; why: string;
+    first: string; again: string; later: string; bridge: string; service: string;
+    risk: string; recall: string; control: string; metric: string; stop: string;
+  };
+  rows: {brand: MemoryJudgment; action: MemoryJudgment; usable: '甲' | '乙' | '两者' | '都不足'; reason: string; risk: string}[];
+};
+export type DecisionStudy = {
+  version: 1 | 2 | 3 | 4 | 5;
+  memory?: BrandMemory;
+  design?: {
+    category: {enough:string; effort:string; switch:string; undo:string; proof:string; front:string};
+    idea: {tension:string; anchor:string; creative:string; experience:string; service:string; resources:string};
+    edit: {risk:string; role:string; scene:string; ritual:string; benefit:string; servicePlan:string};
+    role:string;
+    offer: {front:string; invite:string; scene:string; action:string; limit:string; control:string; metric:string; stop:string};
+    review: {audit:string; practice:string; gain:string; verdict:'advance'|'keep'|'open'; delta:string; copy:string; control:string; metric:string; stop:string; serviceTest:string};
+  };
+  brand?: {
+    challenge: {ref:number; objection:string; parity:string; lost:string; equal:string};
+    decision: {
+      level:'tradeoff'|'trial'|'memory'|'open'; proof:string; reason:string; purchase:string; productTest:string; equalBet:string; withdraw:string;
+      creative:string; gap:string; experiment:string; metric:string; stop:string;
+    };
+  };
+  study: {
+    opportunity?: {
+      goal:string; inference:string; change:string; proposition:string; signature:string; swap:string; measure:string;
+      marketDecision:string; competitionDecision:string; audienceDecision:string;
+    };
+    choice: string; alternative: string; rival: string;
+    market: EvidenceChoice; competition: EvidenceChoice; audience: EvidenceChoice;
+    proof: string; tradeoff: string; limit: string; probe: string; move: string; test: string;
+  };
+};
+
 export interface ResearchGap {kind:string;chapter:string;message:string;findingRef:string}
 type RefinedReview = {
   protocol: 'case-b-1.2.0';
@@ -185,7 +225,87 @@ type RefinedReview = {
 } & ({outcome: 'ready'; acceptedAt?: string} | {outcome: 'blocked'; returnStage: StageId});
 
 export type DeckStyle = 'bento' | 'editorial' | 'consulting';
+export interface TeamJudge {
+  main: string;
+  alts?: string[];
+  why: string;
+  notes: Record<string, string>;
+}
+export interface VisualIdea {
+  detail: string;
+  discovery: string;
+  effect: string;
+  feeling: string;
+  brand: string;
+}
+export interface Commerce {
+  visualIdea?: VisualIdea;
+  id: DirectionId;
+  name: string;
+  objective: string;
+  goal: string;
+  occasion: string;
+  tension: string;
+  choice: string;
+  proof: string;
+  tradeoff: string;
+  scene: string;
+  arc: string;
+  action: string;
+  metric: string;
+  commonMeasure?: string;
+  test: string;
+}
+export interface TeamRoute {
+  plan?: {frames?:Record<number,string>;origin?:{camera?:{frames:Record<number,{show:string;hide:string}>};key:string;kv:string;strategyId:string;cue?:{reveal:number;lead:string;peak:number}};story?:{question:string;clue:string;hidden:string;answer:string};slots:number[];peak:number;opening:string;turn:string;payoff:string;finish:string;reason:string};
+  commerce?: Commerce;
+  key: DirectionId;
+  theme: string;
+  why: string;
+  kv: string;
+  pptx?: string;
+  slides?: { title: string; body?:string; preview: string; notes: string; slot?: number }[];
+  direction?: {label:string; basis?:string;design?:Record<string,unknown>};
+  history?: {round:number;from:number;to:number;cuts:{slot:number;into:number;why:string}[];retakes:{slot:number;why:string}[];thesis:string}[];
+}
+export interface CreativeTeam {
+  storyboard?:{books:{key:string;attempts:{result:Record<string,{seen:string;repair:string}>}[]}[]};
+  identity?: {brand:string; product:string};
+  commerce?: Commerce[];
+  version?: number;
+  reused?: boolean;
+  audit?: {blocked:boolean; refined?:boolean;
+    byRoute?:Record<string,{state:'hold'|'revise'|'ready'|'limit'|'failed';round:number;reason?:string}>;
+    corrections?:{key:string;round:number;page:number;slot:number;withdrawn:boolean;problem:string;reading:string;counter:string}[];
+    reports:{role:string; key:string; summary:string; issues:string[]}[]};
+  progress?: string;
+  candidates?: { id: string; title: string; idea?: string; file: string }[];
+  brand?: TeamJudge;
+  shopper?: TeamJudge;
+  decision?: {
+    main: string; borrow: string; backups?: string[]; why: string; keep: string; take: string; remove: string; risk: string;
+  };
+  fusion?: string;
+  routes?: TeamRoute[];
+  reviews?: { role: string; pick: 'fusion' | 'original'; finding: string; risk: string }[];
+}
+export interface LockedProposal {
+  key: DirectionId; state:'locked'|'pending'|'blocked'|'review'|'accepted'; round:number; origin:string; request?:string;
+  result?:{book:TeamRoute;sha256:string;receipt:string;reason:string;changed:number[];
+    items:{index:number;text:string;verdict:'pass'|'fail';evidence:string;targets:{page:number;field:string}[]}[]};
+}
+export function canLock(p:Project){
+  return !!(p.fullProposal && !p.focus && p.stage==='final' && p.status!=='running' && p.delivery && p.delivery.state!=='stale' &&
+    p.creativeTeam?.audit?.refined && p.creativeTeam.routes?.every(r=>r.direction?.design&&r.plan&&r.pptx));
+}
 export interface Project extends Summary {
+  focus?:LockedProposal;
+  strategicRoutes?: Commerce[];
+  fullProposal?: boolean;
+  kvSprint?: boolean;
+  kvSelection?: {ids:string[]; lead:string};
+  fullReview?: { status:string; pages:number; summary:string };
+  creativeTeam?: CreativeTeam;
   proposalKind?: 'kv' | 'packaging';
   briefScope?: {status: 'accepted' | 'unclear' | 'unsupported'; types: string[]; reason: string};
   finalReturn?:{returnStage:StageId;reason:string};
@@ -207,6 +327,7 @@ export interface Project extends Summary {
   layoutMaterialsOnly?: boolean;
   researchFollowup?: boolean;
   research?: {
+    decisionStudy?: DecisionStudy;
     searchScope?: {replacements?:{from:string;to:string}[];attempts?:{query:string;source:string;count:number}[];unreadable?:{url:string;reason:string}[];queries:string[];urls:string[];readable:number;pages:{title:string;url:string;reason?:string}[]};
     ready: boolean;
     question?: string;
@@ -231,7 +352,7 @@ export interface Project extends Summary {
   attachments?: (Asset & {visualOnly?: boolean})[];
   feedback?: { text: string; at: string }[];
 }
-export type Action = 'restore_version' | 'confirm_brief' | 'message' | 'choice' | 'retry' | 'adopt' | 'render_manuscript' | 'research_again' | 'research_continue' | 'research_digest' | 'accept_final' | 'deck_style' | 'review_direction';
+export type Action = 'pick_kv' | 'lock_route' | 'unlock_route' | 'revise_route' | 'accept_route' | 'restore_version' | 'confirm_brief' | 'message' | 'choice' | 'retry' | 'pause' | 'adopt' | 'render_manuscript' | 'research_again' | 'research_continue' | 'research_digest' | 'accept_final' | 'deck_style' | 'review_direction';
 const statusName = { running: '进行中', waiting: '等你决定', failed: '已中断', done: '已完成' };
 type ResearchStatus = Summary & Partial<Pick<Project, 'delivery' | 'mode' | 'briefScope' | 'research' | 'researchFollowup' | 'canRequestStrategy' | 'layoutDraftOnly' | 'layoutMaterialsOnly'>>;
 export const researchQuestion = (p: ResearchStatus) =>

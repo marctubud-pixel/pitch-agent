@@ -236,3 +236,49 @@ details p { font-size: 14.5px; }
 .outline-reading details { margin: 12px 0; }
 .outline-reading small { display: block; color: var(--mute); }
 .outline-reading .link-btn { text-align: left; }
+
+.consumer-insight {
+  margin: 0 0 26px;
+  padding: 0 0 16px;
+  border-bottom: var(--rule);
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.consumer-insight .ci-label, .consumer-insight dt {
+  font: 500 13px/1.65 var(--sans);
+  color: var(--mute);
+}
+.consumer-insight h3 {
+  font: 600 clamp(19px, 1.6vw, 25px)/1.55 var(--serif);
+  max-width: 36em;
+  margin: 8px 0 6px;
+  text-wrap: pretty;
+}
+.consumer-insight .ci-opportunity {
+  max-width: 48em;
+  font: 400 16px/1.75 var(--sans);
+  margin: 6px 0;
+  text-wrap: pretty;
+}
+.consumer-insight summary {
+  width: fit-content;
+  padding: 7px 0;
+  cursor: pointer;
+  font: 500 14px/1.6 var(--sans);
+}
+.consumer-insight summary:hover, .consumer-insight summary:focus-visible {text-decoration: underline}
+.consumer-insight dl {margin: 6px 0 0}
+.consumer-insight dl > div {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  align-items: baseline;
+  border-top: 1px solid var(--line-soft);
+  padding: 13px 0;
+}
+.consumer-insight dd, .consumer-insight dd p {margin: 0; font: 400 15px/1.8 var(--sans); max-width: 50em}
+.consumer-insight dd summary {font-size: 13px; color: var(--mute); padding-bottom: 0}
+.consumer-insight dd p {font-size: 14px; margin-top: 9px}
+.consumer-insight a {text-decoration: underline; text-underline-offset: 3px}
+@media(max-width: 680px) {
+  .consumer-insight dl > div {grid-template-columns: minmax(0, 1fr); gap: 5px}
+}

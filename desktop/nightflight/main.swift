@@ -5,6 +5,24 @@ import WebKit
 final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var settings: NSWindow?
+    let teamProfile = ["cn.onepitch.desktop.team", "cn.onepitch.desktop.integrated", "cn.onepitch.desktop.strategy", "cn.onepitch.desktop.studio", "cn.onepitch.desktop.editorial", "cn.onepitch.desktop.tempo", "cn.onepitch.desktop.cinema", "cn.onepitch.desktop.storyboard", "cn.onepitch.desktop.insight", "cn.onepitch.desktop.locked", "cn.onepitch.desktop.screen", "cn.onepitch.desktop.comparison", "cn.onepitch.desktop.polish", "cn.onepitch.desktop.creative", "cn.onepitch.desktop.sprint"].contains(Bundle.main.bundleIdentifier ?? "")
+    let edition = ["cn.onepitch.desktop.integrated": "完整比稿", "cn.onepitch.desktop.strategy": "策略比稿", "cn.onepitch.desktop.studio": "三案终审", "cn.onepitch.desktop.editorial": "整本总监", "cn.onepitch.desktop.tempo": "节奏终审", "cn.onepitch.desktop.cinema": "叙事导演", "cn.onepitch.desktop.storyboard": "镜头导演", "cn.onepitch.desktop.insight": "消费洞察", "cn.onepitch.desktop.locked": "选稿定稿", "cn.onepitch.desktop.screen": "洞察复验", "cn.onepitch.desktop.comparison": "洞察定稿", "cn.onepitch.desktop.polish": "自动精修", "cn.onepitch.desktop.creative": "创意判断", "cn.onepitch.desktop.sprint": "创意试用"][Bundle.main.bundleIdentifier ?? ""] ?? "创意团队"
+    private let useAPI = "nightflight.useConfiguredAPI"
+    @objc func changeProvider(_ item: NSMenuItem) {
+        let next = item.state != .on
+        UserDefaults.standard.set(next, forKey: useAPI)
+        item.state = next ? .on : .off
+        let message = NSAlert()
+        message.messageText = next ? "重启后使用菜单中配置的 API" : "重启后使用本机 Codex 登录"
+        message.informativeText = "请等当前任务结束再重启。使用 API 可能产生额外费用。"
+        message.beginSheetModal(for: window, completionHandler:nil)
+    }
+    func launchRoute() -> String {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--project"), i+1 < args.count,
+              args[i+1].range(of: "^[A-Za-z0-9_-]{1,100}$", options:.regularExpression) != nil else {return "/"}
+        return "/p/" + args[i+1]
+    }
     let web = WKWebView()
     var process: Process?
     var origin: URL?
@@ -20,6 +38,11 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         let menu = NSMenu(); let appItem = NSMenuItem(); menu.addItem(appItem); let appMenu = NSMenu()
         let settingsItem = appMenu.addItem(withTitle:"模型与 API…",action:#selector(configure),keyEquivalent:",")
         settingsItem.target = self
+        if teamProfile {
+            let providerItem = appMenu.addItem(withTitle:"使用已配置的 API（重启生效）",action:#selector(changeProvider(_:)),keyEquivalent:"")
+            providerItem.target = self
+            providerItem.state = UserDefaults.standard.bool(forKey: useAPI) ? .on : .off
+        }
         let libraryItem = appMenu.addItem(withTitle:"比稿资料库",action:#selector(library),keyEquivalent:"l")
         libraryItem.target = self
         appMenu.addItem(.separator())
@@ -40,14 +63,25 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             runner.arguments = ["tools/nightflight/start.mjs"]
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/Applications/Codex.app/Contents/Resources:" + (env["PATH"] ?? "/usr/bin:/bin")
-            env["ONEPITCH_TEXT_EXECUTABLE"] = Bundle.main.executablePath
+            if teamProfile && !UserDefaults.standard.bool(forKey: useAPI) {
+                env.removeValue(forKey: "ONEPITCH_TEXT_EXECUTABLE")
+                let npmBin = NSHomeDirectory() + "/.npm-global/bin"
+                env["PATH"] = npmBin + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+                window.title = "夜航提案台 · \(edition) · Codex"
+            } else {
+                env["ONEPITCH_TEXT_EXECUTABLE"] = Bundle.main.executablePath
+                if teamProfile { window.title = "夜航提案台 · \(edition) · API" }
+            }
             let profiles = ["cn.onepitch.desktop.review": "Review", "cn.onepitch.desktop.brainstorm": "Brainstorm",
-                            "cn.onepitch.desktop.director": "Director"]
+                            "cn.onepitch.desktop.director": "Director", "cn.onepitch.desktop.team": "CreativeTeam", "cn.onepitch.desktop.integrated": "Integrated", "cn.onepitch.desktop.strategy": "Strategy", "cn.onepitch.desktop.studio": "Studio", "cn.onepitch.desktop.editorial": "Editorial", "cn.onepitch.desktop.tempo": "Tempo", "cn.onepitch.desktop.cinema": "Cinema", "cn.onepitch.desktop.storyboard": "Storyboard", "cn.onepitch.desktop.insight": "DecisionStudy", "cn.onepitch.desktop.locked": "LockedProposal", "cn.onepitch.desktop.screen": "ScreenProof", "cn.onepitch.desktop.comparison": "ScreenContrast", "cn.onepitch.desktop.polish": "EditorialPolish", "cn.onepitch.desktop.creative": "CreativeJudgment", "cn.onepitch.desktop.sprint": "CreativeSprint"]
             let profile = profiles[Bundle.main.bundleIdentifier ?? ""] ?? "Desktop"
             env["NIGHTFLIGHT_PORT"] = "0"
             env["NIGHTFLIGHT_DATA"] = NSHomeDirectory()+"/Library/Application Support/OnePitch/"+profile+"/projects"
             if env["NIGHTFLIGHT_PYTHON"] == nil, let python = Bundle.main.object(forInfoDictionaryKey: "NightflightPython") as? String {
                 env["NIGHTFLIGHT_PYTHON"] = python
+            }
+            if teamProfile, let python = env["NIGHTFLIGHT_PYTHON"] {
+                env["PATH"] = (python as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin")
             }
             runner.environment = env
             let output = Pipe(); runner.standardOutput = output
@@ -57,7 +91,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                 let line = String(decoding:data,as:UTF8.self)
                 guard let range = line.range(of:"http://127[.]0[.]0[.]1:[0-9]+/",options:.regularExpression),
                       let url = URL(string:String(line[range])) else { return }
-                DispatchQueue.main.async { self?.origin = url; self?.loadRoute("/") }
+                DispatchQueue.main.async { self?.origin = url; self?.loadRoute(self?.launchRoute() ?? "/") }
             }
             runner.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.window.title = "夜航提案台 · 本地服务已停止，请重新打开 App。" } }
             try runner.run()

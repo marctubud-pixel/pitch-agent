@@ -38,12 +38,15 @@ export function parseCodexEvents(text) {
   let usage = null;
   let completed = false;
   let failed = false;
+  let usageLimit = false;
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let event;
     try { event = JSON.parse(line); } catch { continue; }
     if (event.type === 'thread.started' && typeof event.thread_id === 'string') threadId = event.thread_id;
     if (event.type === 'turn.failed' || event.type === 'error') failed = true;
+    if (event.type === 'turn.failed' && typeof event.error?.message==='string' &&
+        /^You['’]ve hit your usage limit[.]/i.test(event.error.message)) usageLimit = true;
     if (event.type === 'turn.completed') {
       completed = true;
       const raw = event.usage;
@@ -55,7 +58,7 @@ export function parseCodexEvents(text) {
       }
     }
   }
-  return {threadId, usage, completed, failed};
+  return {threadId, usage, completed, failed, ...(usageLimit ? {usageLimit:true} : {})};
 }
 
 function failure(code, message, status, receipt) {
@@ -200,6 +203,7 @@ function createCodexProviderAdapter({binary = DEFAULT_BINARY, model, rootDir, ti
       const rateLimit = parseCodexRateLimit(result.stderr);
       const receipt = {runId,...(finalText?{operation,invocation:codexDescriptor(JSON.stringify({binary,argv:args,cwd,timeoutMs,stdin:codexDescriptor(prompt)}))}:{}), ...(attachments.length ? {images: attachments} : {}), provider: 'codex-cli', providerRequestId: events.threadId, threadId: events.threadId, model, requestedModel: model, ...(reasoningEffort === undefined ? {} : {requestedReasoningEffort: reasoningEffort}), reportedModel: null, usage: events.usage, cost: null, paths, inputPacketHash, contextHash: inputPacketHash, startedAt, finishedAt: new Date().toISOString(), exitCode: result.exitCode, signal: result.signal, reason: result.reason, error: result.error};
       if (rateLimit) receipt.rateLimit = rateLimit;
+      if (events.usageLimit) receipt.usageLimit = true;
       await writeFile(paths.receipt, JSON.stringify(receipt, null, 2), {flag: 'wx', mode: 0o400});
       if (result.reason || result.error) throw failure('INVOCATION_UNCERTAIN', result.reason ?? result.error, 'awaiting_reconciliation', receipt);
       if (result.exitCode !== 0 || events.failed) throw failure('PROVIDER_FAILED', 'Codex invocation failed; inspect captured receipt', 'failed', receipt);

@@ -51,7 +51,7 @@ const TICKS = [
   { icon: 'library' as const, title: '旧稿和参考随手带上', text: '从比稿资料库里挑过往提案，或在提交需求时附上文件，告诉它要参考什么。' },
 ];
 
-export function Home({ hasProject, onStart, onNew }: { hasProject: boolean; onStart: () => void; onNew: () => void }) {
+export function Home({ hasProject, onStart, onNew, local }: { local?: boolean; hasProject: boolean; onStart: () => void; onNew: () => void }) {
   return (
     <main className="home">
       <div className="home-band"><span className="dot" />主理人整夜在线：研究、策略、创意、视觉、排版、终审</div>
@@ -86,7 +86,7 @@ export function Home({ hasProject, onStart, onNew }: { hasProject: boolean; onSt
           <div>
             <p className="mono-label">SURPRISE ME</p>
             <h3>全自动模式</h3>
-            <p>自动调研会按现有简报取证，遇到关键缺口先补查。策略有据可用后继续推进，三个方向分别生图，由你确认采用。</p>
+            {local ? <p>从调研、策略到视觉和终审。直接输入 KV 简报，可一次完成一套主推和两套备选。</p> : <p>自动调研会按现有简报取证，遇到关键缺口先补查。策略有据可用后继续推进，三个方向分别生图，由你确认采用。</p>}
           </div>
           <div>
             <p className="mono-label">IDEA</p>

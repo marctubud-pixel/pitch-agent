@@ -3,13 +3,13 @@ import type { Mode } from '../types';
 import { ACCEPT, fileIssue, type Summary } from '../live';
 import { AttachButton, AttachmentChips } from './Attachments';
 import { EXAMPLE_BRIEF } from '../data/project';
-import { BotFigure } from './Bot';
 import { Icon } from './Icon';
 
 export type OutlineSelection = {
   kind: '' | 'packaging' | 'kv';
   include: string[];
   singleTouchpoint: boolean;
+  classic?: boolean;
 };
 export const defaultOutline: OutlineSelection = { kind: '', include: [], singleTouchpoint: false };
 const extras = {
@@ -115,6 +115,8 @@ export function StartScreen({
             </label>
             {outline.kind && <fieldset>
               <legend>本次委托</legend>
+              {outline.kind==='kv' && <label><input type="checkbox" checked={!!outline.classic}
+                onChange={e=>setOutline({...outline,classic:e.target.checked})} /> 全自动只做一套</label>}
               {[...extras[outline.kind], ['activation', '营销延展']].map(([key, label]) =>
                 <label key={key}><input type="checkbox" checked={outline.include.includes(key)}
                   onChange={(e) => setOutline(prev => ({ ...prev, include: e.target.checked
@@ -140,97 +142,46 @@ export function StartScreen({
   );
 }
 
-const MODES: { id: Mode; en: string; name: string; lead: string; points: string[]; cta: string }[] = [
-  {
-    id: 'auto',
-    en: 'SURPRISE ME',
-    name: '全自动模式',
-    lead: '自动调研先查公开资料；渠道或人群未定时，按不同条件比较。',
-    points: [
-      '关键依据不足时自动定向补查一轮',
-      '补查后仍缺关键依据，项目留在研究',
-      '三个方向各出三张主视觉，各推荐一张通过检查的图稿',
-      '视觉稿由你确认后进入排版',
-    ],
-    cta: '全自动开始',
-  },
-  {
-    id: 'collab',
-    en: 'IDEA',
-    name: '协作模式',
-    lead: '协作调研先查公开资料。有了初步发现，才请你判断影响方向的问题。',
-    points: [
-      '每次只问一个关键问题',
-      '可作答，也可按不同条件继续补查',
-      '有依据的结论能支持取舍后，再交给策略',
-      '选定方向后出三张主视觉，由你确认采用推荐稿',
-    ],
-    cta: '协作开始',
-  },
-];
-
-/** B. 选择工作方式 */
-export function ModeScreen({
-  brief,
-  fileName,
-  attachments,
-  busy,
-  onBack,
-  onStart,
-}: {
+/** B. Only the decision owner changes. Delivery options belong with the brief. */
+export function ModeScreen({brief, attachments, busy, outline, local, onBack, onStart, onBrainstorm}: {
   brief: string;
   fileName: string | null;
   attachments: File[];
   busy: boolean;
+  outline: OutlineSelection;
+  local: boolean;
   onBack: () => void;
-  onStart: (m: Mode) => void;
+  onBrainstorm?: () => void;
+  onStart: (m: Mode, fullProposal?: boolean, kvSprint?: boolean) => void;
 }) {
-  return (
-    <main className="entry">
-      <div className="mode-box">
-        <button type="button" className="back-link" onClick={onBack}>
-          ← 返回修改需求
-        </button>
-        <h1 className="entry-title">想怎么合作？</h1>
-        <div className="mode-brief">
-          <BotFigure state="idle" size={56} />
-          <p>
-            <span className="mono-label">你的需求</span>
-            {brief}
-            {fileName && <span className="mode-file">Brief 文件：{fileName}</span>}
-            {attachments.length > 0 && (
-              <span className="mode-file">
-                参考资料 {attachments.length} 份：{attachments.map((a) => a.name).join('、')}
-              </span>
-            )}
-          </p>
-        </div>
-        <div className="mode-grid">
-          {MODES.map((m) => (
-            <section className="mode-col" key={m.id}>
-              <p className="mono-label">{m.en}</p>
-              <h2>{m.name}</h2>
-              <p className="mode-lead">{m.lead}</p>
-              <ul>
-                {m.points.map((pt) => (
-                  <li key={pt}>{pt}</li>
-                ))}
-              </ul>
-              <button
-                type="button"
-                className="btn btn-dark btn-xl"
-                disabled={busy}
-                onClick={() => onStart(m.id)}
-              >
-                {m.cta} →
-              </button>
-            </section>
-          ))}
-        </div>
-        <p className="entry-foot">
-          点击开始后会调用本机已登录的 Codex。项目沿用选定模式，研究结论经核对后交给策略。
-        </p>
+  const isKV = outline.kind === 'kv' || (!outline.kind &&
+    /KV|海报|主视觉|灯箱|平面广告/iu.test(brief) && !/包装设计|包装提案|包装方案|调研报告/u.test(brief));
+  const [sprint,setSprint]=useState(false);
+  const full = local && !outline.classic && isKV && !outline.singleTouchpoint && !outline.include.length && !attachments.length;
+  return <main className="entry">
+    <div className="mode-box simple-mode">
+      <button type="button" className="back-link" disabled={busy} onClick={onBack}>← 返回修改需求</button>
+      <h1 className="entry-title">想怎么合作？</h1>
+      <div className={onBrainstorm ? 'mode-grid mode-three' : 'mode-grid'}>
+        <section className="mode-col">
+          <h2>全自动</h2>
+          <p className="mode-lead">{full ? sprint ? '调研、定策略、出图，选稿由你定。' : '夜航从调研做到终审，交付一主两备。' : '夜航自动推进，需要你确认时会暂停。'}</p>
+          {full && <label className="kv-switch"><input type="checkbox" checked={sprint} disabled={busy}
+            onChange={e=>setSprint(e.target.checked)}/>只做 10 张 KV</label>}
+          <button type="button" className="btn btn-dark btn-xl" disabled={busy} onClick={() => full && sprint ? onStart('auto',true,true) : onStart('auto', full)}>{full && sprint ? '生成 10 张 →' : '全自动开始 →'}</button>
+        </section>
+        <section className="mode-col">
+          <h2>协作</h2>
+          <p className="mode-lead">一起定方向，关键选择由你拍板。</p>
+          <button type="button" className="btn btn-dark btn-xl" disabled={busy} onClick={() => onStart('collab')}>协作开始 →</button>
+        </section>
+        {onBrainstorm && <section className="mode-col">
+          <h2>创意脑暴</h2>
+          <p className="mode-lead">先看十个方向，挑喜欢的继续发散。</p>
+          <button type="button" className="btn btn-xl" disabled={busy} onClick={onBrainstorm}>进入脑暴 →</button>
+        </section>}
       </div>
-    </main>
-  );
+      <p className="entry-foot" aria-live="polite">{busy ? '正在建立项目…' : '生成时会使用已配置的模型额度。'}</p>
+    </div>
+  </main>;
 }

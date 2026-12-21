@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "baselineVersion": "1.174.0",
-  "registrySha256": "b27b1ca85af83732bff26a60d7831c0f5cd61001f24cd9d7866991db621d69c7",
+  "baselineVersion": "1.196.0",
+  "registrySha256": "988482d992848a2669c08b892e12d011c41058cd17985dab0b279819a9754dce",
   "entries": {
     "agent.proposal-director": {
       "version": "2.0.0",
@@ -102,17 +102,17 @@
       }
     },
     "page.research": {
-      "version": "1.15.0",
+      "version": "1.16.0",
       "lifecycle": "current",
       "files": {
-        "docs/pages/research.md": "9ed9364d1509ac6fef0d8da4bf9b823077e9df8ecc1f54d4f3b9ae0c8d5a1bc5"
+        "docs/pages/research.md": "9418971b28fd1be8edceae368f05fd5df4a2f2431d03b1feee75c4b5324f3fb9"
       }
     },
     "page.strategy": {
-      "version": "1.9.0",
+      "version": "1.11.0",
       "lifecycle": "current",
       "files": {
-        "docs/pages/strategy.md": "7e7ef945ccc0d3431dedefa898dc78d05a2494586326078ca5083a6ecb83512c"
+        "docs/pages/strategy.md": "2aa0fc2e849783c6cbc45c08075d79f40dcf645f4a975cfba76f36bf0faf56e7"
       }
     },
     "page.themes": {
@@ -137,10 +137,10 @@
       }
     },
     "page.delivery": {
-      "version": "1.3.0",
+      "version": "1.4.0",
       "lifecycle": "current",
       "files": {
-        "docs/pages/delivery.md": "f35061d92d81f17891ec00eeb688211f530950f083a8a7f8318a1b29d7c27685"
+        "docs/pages/delivery.md": "1e021836eb32b2f231e758abf02945b6a747e62572da04401eb5e040673a454e"
       }
     },
     "page.content_review": {
@@ -286,10 +286,10 @@
       }
     },
     "contract.nightflight-stage-output": {
-      "version": "1.29.0",
+      "version": "1.38.0",
       "lifecycle": "current",
       "files": {
-        "docs/specs/nightflight-stage-output.md": "38d58d8be6cd2705b4e468465cee832ad22013101ba807ca21e3ee4f2ec25162"
+        "docs/specs/nightflight-stage-output.md": "8ca9878af064f563a65345f1c0582a7dc7fd0ecff2684f1e33c0c480d9aa0d6d"
       }
     },
     "contract.workflow": {
@@ -524,17 +524,17 @@
       }
     },
     "contract.nightflight-runtime": {
-      "version": "1.98.0",
+      "version": "1.120.0",
       "lifecycle": "current",
       "files": {
-        "docs/specs/nightflight-runtime.md": "68985f52e0c804b2d265d84cf8458fba017db8b1cb426d634acbe10ef090dadc"
+        "docs/specs/nightflight-runtime.md": "dc9d9647bbc74f31cfacdb73e5c4daab5172b15e7efb3348360ca414943aa0e3"
       }
     },
     "contract.nightflight-final-reader": {
-      "version": "1.2.3",
+      "version": "1.3.0",
       "lifecycle": "current",
       "files": {
-        "docs/specs/nightflight-final-reader.md": "6372a40bf0d871e8ddd4a90989dfe1c3fc7d4635648b763f84d7742cbc715d8f"
+        "docs/specs/nightflight-final-reader.md": "dc94ec7f7c4dd514abc854fd2d54edf3b9deae2fb60aa8293e6efe9d44edee65"
       }
     }
   },

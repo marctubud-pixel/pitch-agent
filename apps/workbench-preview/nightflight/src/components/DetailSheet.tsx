@@ -33,7 +33,7 @@ function ResearchReview({ p, act, busy }: { p: Project; act: Act; busy: boolean 
           {isChecking && (
             <p role="status">{handoff?.ready ? '正在编辑研究摘要。' : p.researchFollowup ? '正在按本轮缺口补查。' : '正在查找与简报相关的来源。'}</p>
           )}
-          {handoff?.ready && isResearch && p.status === 'waiting' && !handoff.sections && !handoff.digest?.length && (
+          {handoff?.ready && isResearch && p.status === 'waiting' && (!handoff.sections || handoff.digestPending) && !handoff.digest?.length && (
             <>
               {handoff.digestPending && <p role="status">{p.error || '研究底稿已保存，摘要待编辑。'}</p>}
               <button className="btn btn-dark" disabled={busy} onClick={() => act('research_digest', '')}>{handoff.digestPending ? '重新编辑摘要' : '从现有底稿编辑摘要'}</button>

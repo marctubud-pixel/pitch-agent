@@ -401,6 +401,101 @@ function directorEngine(options={}) {
   return {calls,engine};
 }
 
+test('总监版本跟随当轮，旧客户端与显式经典模式均保留 2.3',async t=>{
+  const versions=[];
+  const {engine}=directorEngine({judge({reviewVersion}){ versions.push(reviewVersion); }});
+  const {create,request,settled}=setup(t,engine);
+  const url=await create();
+  for (const directorVersion of ['2.5','2.4',undefined,'2.3']) {
+    await request(url,{...directorStart,directorVersion});
+    const round=(await settled(url)).rounds.at(-1);
+    assert.equal(round.director.version,directorVersion ?? '2.3');
+    assert.equal(round.director.stage,'ready');
+  }
+  assert.deepEqual(versions,['2.5','2.4','2.3','2.3']);
+});
+
+test('总监版本只允许在启用总监的轮次开始时指定，重开后重评不换版或重画',async t=>{
+  const versions=[];
+  const {engine,calls}=directorEngine({judge({reviewVersion},n){
+    versions.push(reviewVersion);
+    if(n===1) throw Error('评审中断');
+  }});
+  const {create,request,settled,draws,close,reopen}=setup(t,engine);
+  const url=await create();
+  for (const directorVersion of ['2.6',2.5,2.4,null]) {
+    await request(url,{...directorStart,directorVersion},400);
+  }
+  await request(base,{brief,directorVersion:'2.4'},400);
+  await request(url,{action:'save',directorVersion:'2.4'},400);
+  await request(url,{...directorStart,director:false,directorVersion:'2.4'},400);
+  await request(url,{...directorStart,directorVersion:'2.4'});
+  const [failed]=(await settled(url)).rounds;
+  assert.equal(failed.director.stage,'failed');
+  close();reopen();
+  const review={action:'review',roundId:failed.id};
+  await request(url,{...review,directorVersion:'2.3'},400);
+  await request(url,review);
+  const [retried]=(await settled(url)).rounds;
+  assert.equal(retried.director.stage,'ready');
+  assert.equal(retried.director.version,'2.4');
+  assert.deepEqual(versions,['2.4','2.4']);
+  assert.deepEqual(calls,{direct:1,review:2});
+  assert.equal(draws.length,10);
+});
+
+test('V2.5 原稿复核中断时不发布半份建议，重开后沿用同版简报与十张原稿',async t=>{
+  const {engine,calls}=directorEngine();
+  let blind=0,potential=0,original=0;
+  const {review}=createBrainstormEngine({execute:async({prompt,files,outputSchema})=>{
+    const schema=outputSchema.properties;
+    if(schema.impressions) {
+      blind++;
+      return {impressions:files.map(({id})=>({id,detail:'先看见茶杯倒影'}))};
+    }
+    assert.ok(prompt.includes(brief));
+    assert.ok(!prompt.includes('后来改写的简报'));
+    const code=n=>files.find(f=>readFileSync(f.path).equals(swatch(n))).id;
+    if(schema.works) {
+      potential++;
+      const lead=code(8);
+      return {lead,reason:'保留杯口与倒影的关系',works:files.map(({id})=>({
+        id,action:id===lead?'revise':'drop',detail:'核对倒影与品名的位置',
+      }))};
+    }
+    if(++original===2) throw Error('复核中断');
+    const pick={id:code(3),reason:'看得清茶杯与标识'};
+    return {idea:pick,benefit:pick,pitch:pick,risk:'缩小再看',violations:[],
+      proposal:{memory:code(3),demo:null,reason:'只带一稿'}};
+  }});
+  const {create,request,settled,draws,close,reopen}=setup(t,{...engine,review});
+  const url=await create();
+  await request(url,{...directorStart,directorVersion:'2.5'});
+  const [failed]=(await settled(url)).rounds;
+  assert.equal(failed.director.stage,'failed');
+  assert.equal(failed.director.review,undefined);
+  assert.deepEqual([blind,potential,original],[4,4,2]);
+  await request(url,{action:'save',brief:'后来改写的简报'});
+  close();reopen();
+  const retry={action:'review',roundId:failed.id};
+  await request(url,{...retry,directorVersion:'2.4'},400);
+  await request(url,retry);
+  const session=await settled(url),[round]=session.rounds;
+  assert.equal(round.director.stage,'ready',round.director.error);
+  assert.equal(round.director.version,'2.5');
+  assert.deepEqual([calls.direct,draws.length,blind,potential,original],[1,10,8,8,6]);
+  assert.deepEqual(round.images,failed.images);
+  const result=round.director.review;
+  assert.deepEqual(result.originals,round.images.map(({id,sha256})=>({id,sha256})));
+  assert.deepEqual(result.potential.verdict,{ids:[round.images[7].id],votes:4});
+  assert.deepEqual(result.verdict.pitch,{ids:[round.images[2].id],votes:4});
+  assert.deepEqual(result.proposal,{options:[{memory:round.images[2].id,demo:null}],votes:4});
+  assert.deepEqual(session.favorites,[]);
+  close();reopen();
+  assert.deepEqual((await request(url)).session.rounds[0].director.review,result);
+  await request(url,retry,409);
+});
+
 test('总监仅单轮生效，结果绑定当轮原稿，重启不重跑或自动收藏',async t=>{
   const {engine,calls}=directorEngine();
   const {create,request,settled,draws,plans,close,reopen}=setup(t,engine);

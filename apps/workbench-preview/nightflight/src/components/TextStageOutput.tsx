@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
-import { briefNeedsClarification, headlineReviewProtocol, safeURL, type Artifact, type Asset, type CopyDuty, type Project, type ResearchImage } from '../live';
+import { briefNeedsClarification, headlineReviewProtocol, safeURL, type Artifact, type Asset, type BrandMemory, type CopyDuty, type Project, type ResearchImage } from '../live';
 import { CopyReviewPanel } from './CopyReviewPanel';
 import { ResearchSource } from './ResearchSource';
 export { ResearchSource } from './ResearchSource';
+import { StrategyGrid } from './ProposalDesk';
 import { StrategyOutput } from './StrategyOutput';
 import { briefCard } from './briefCard';
-import { headlineFromSections, publishedSlogan, rowOf, sectionsOf, type Row } from './stageText';
+import { firstStatement, headlineFromSections, publishedSlogan, rowOf, sectionsOf, type Row } from './stageText';
 
 type TextStage = 'brief' | 'research' | 'strategy' | 'copy';
 
@@ -193,6 +194,143 @@ export function ResearchDigest({ report, artifacts, attachments }: { report: Res
       )}
     </>
   );
+}
+
+function MemoryPanel({ memory, original }: { memory: BrandMemory; original: string }) {
+  const { plan, rows, status } = memory;
+  const outcome = {test:'建议试新稿', keep:'保留原稿', unstable:'换序有分歧，保留原稿', hold:'待核对可行性'}[status];
+  const pairs = (items: string[][]) => <dl>{items.map(([key,value]) =>
+    <div key={key}><dt>{key}</dt><dd>{value}</dd></div>
+  )}</dl>;
+  return <details className="ci-memory">
+    <summary>品牌记忆 · {outcome}</summary>
+    {pairs([
+      ['顾客时刻', plan.moment], ['新稿主张', plan.line], ['识别细节', plan.cue],
+      ['为何想到它', plan.why], ['首张构思', plan.first], ['可能误认', plan.risk]
+    ])}
+    <details>
+      <summary>再用两次 · 体验与服务设想</summary>
+      {pairs([['第二次',plan.again], ['第三次',plan.later], ['现场体验',plan.bridge], ['另需批准',plan.service]])}
+    </details>
+    <details>
+      <summary>查看两次 AI 评审</summary>
+      {pairs([['对照原稿',original], ['保留细节',plan.retain], ['简报原文',plan.anchor]])}
+      {rows.map((vote,i) => {
+        const name = (v: string) => v === '甲' ? (i ? '新稿' : '原稿') : v === '乙' ? (i ? '原稿' : '新稿') : v;
+        return <dl key={i}>
+          <div><dt>{i ? '换序复评' : '首次评审'}</dt><dd>
+            品牌联系 {name(vote.brand)}　行动意愿 {name(vote.action)}　可执行 {name(vote.usable)}
+            <p>{i ? '甲为新稿，乙为原稿。' : '甲为原稿，乙为新稿。'}{vote.reason}</p>
+            <p>{vote.risk}</p>
+          </dd></div>
+        </dl>;
+      })}
+    </details>
+    <details>
+      <summary>如何验证 · 尚未实测</summary>
+      {pairs([['原目标',plan.control], ['延迟回想',plan.recall], ['实际选择',plan.metric], ['何时撤回',plan.stop]])}
+    </details>
+  </details>;
+}
+
+function ConsumerInsight({ p, strategy = false, text = '' }: { p: Project; strategy?: boolean; text?:string }) {
+  const report = p.research;
+  const record = report?.decisionStudy;
+  if (!report || !record || ![1, 2, 3, 4, 5].includes(record.version)) return null;
+  const c = record.study;
+  const o = record.version >= 2 ? c.opportunity : undefined;
+  const brand = record.version >= 3 ? record.brand : undefined;
+  const plan = record.version >= 4 ? record.design : undefined;
+  const memory = strategy && record.version === 5 ? record.memory : undefined;
+  const useNew = memory?.status === 'test';
+  const verdict = plan && {advance:'建议试行',keep:'保留原做法',open:'暂不押注'}[plan.review.verdict];
+  const rival = brand && report.findings[brand.challenge.ref-1];
+  const level = brand && {tradeoff:'具体取舍待验证',trial:'先争取试用',memory:'先争取记住',open:'购买依据不足'}[brand.decision.level];
+  const claim = strategy && brand ? sectionsOf(text).find(s=>s.heading==='核心主张') : undefined;
+  const lead = strategy && o ? (claim && firstStatement(claim.lines)) || o.proposition : plan?.idea.tension ?? brand?.decision.reason ?? c.choice;
+  const basis = [
+    ['市场样本', c.market, o?.marketDecision],
+    [c.competition.refs.length === 1 ? '同类单例' : '竞品对比', c.competition, o?.competitionDecision],
+    ['人群依据', c.audience, o?.audienceDecision]
+  ] as const;
+  return <section className="consumer-insight" aria-label="消费洞察">
+    <div className="ci-label">{strategy && o ? '创意主张' : '消费洞察'} · {level ?? '待验证'}</div>
+    <h3>{lead}</h3>
+    {o && <p className="ci-opportunity">{plan ? plan.offer.front : brand ? (strategy ? brand.decision.purchase : brand.decision.withdraw) : o.change}</p>}
+    {plan && <>
+      {strategy && <p className="ci-opportunity">{plan.offer.invite}</p>}
+      {memory && <MemoryPanel memory={memory} original={plan.offer.scene} />}
+      <details className="ci-design">
+        <summary>创意、体验与服务 · {useNew ? '对照原稿' : memory?.status === 'hold' ? '待核对' : verdict}</summary>
+        <dl>
+          {[
+            ...(!strategy ? [['品牌动作',plan.role]] : [['顾客心思',plan.idea.tension]]),
+            [useNew ? '原稿画面' : '主画面',plan.offer.scene],['现场核对',plan.offer.action],['试用边界',plan.offer.limit],
+            ['服务待批',plan.edit.servicePlan],['同行照做',plan.review.copy],
+            ['现场对照',plan.offer.control],['另测实付',plan.offer.metric],['何时撤回',plan.offer.stop],
+            ['服务验证',plan.review.serviceTest],['简报原文',plan.idea.anchor]
+          ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl>
+        <details>
+          <summary>核对画面能否成立 · 另行验证</summary>
+          <dl>{[['本轮取舍',plan.review.delta],['最初风险',plan.edit.risk],['动作核对',plan.review.audit],
+            ['检验方法',plan.review.practice],['检验范围',plan.review.gain]]
+            .map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        </details>
+        <details>
+          <summary>对照最初构思</summary>
+          <dl>{[['原画面',plan.idea.creative],['原体验',plan.idea.experience],['修订试法',plan.edit.ritual],['原服务',plan.idea.service],['原条件',plan.idea.resources]]
+            .map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        </details>
+      </details>
+    </>}
+    {brand && <details className="ci-brand">
+      <summary>{plan ? '购买理由与同类反例' : strategy ? '购买理由与反例' : '同类对照与反例'}</summary>
+      <dl>
+        {plan && [
+          ['何时够用',plan.category.enough],['熟练用法',plan.category.effort],['省哪一步',plan.category.switch],
+          ['不买条件',plan.category.undo],['产品原文',plan.category.proof]
+        ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        {strategy && !plan ? <div><dt>先试理由</dt><dd>{brand.decision.reason}</dd></div>
+          : <div><dt>购买假说</dt><dd>{brand.decision.purchase}</dd></div>}
+        <div><dt>正面对手</dt><dd>{brand.challenge.parity}
+          {rival && <details><summary>查看竞品原文</summary><p>{rival.evidence}<br/>
+            <ResearchSource finding={rival} attachments={p.attachments}/></p></details>}
+        </dd></div>
+        {[
+          ['会输在哪',brand.challenge.lost],['洞察反例',brand.challenge.objection],...(strategy ? [['判断调整',brand.decision.withdraw]] : []),
+          ['本品依据',brand.decision.proof],['同等条件',brand.challenge.equal],[plan ? '原有提案' : '创意动作',brand.decision.creative],
+          ['还缺什么',brand.decision.gap],['遮牌检验',brand.decision.productTest],['表现相近时',brand.decision.equalBet],
+          [plan ? '原案对照' : '品牌对照',brand.decision.experiment],['实际选择',brand.decision.metric],['何时撤回',brand.decision.stop]
+        ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+    </details>}
+    <details>
+      <summary>{brand ? '查看原始推导与依据' : o ? '查看推导与验证' : '市场、竞品与判断依据'}</summary>
+      <dl>
+        {brand && <div><dt>最初假设</dt><dd>{c.choice}<p>{o?.change}</p></dd></div>}
+        {o && <div><dt>{brand ? '初步推导' : '综合判断'}</dt><dd>{o.inference}</dd></div>}
+        {basis.map(([label, item, decision]) => <div key={label}>
+          <dt>{label}</dt><dd>{item.line}
+            {decision && <p><strong>取舍</strong>　{decision}</p>}
+            <details>
+              <summary>查看 {item.refs.length} 条出处</summary>
+              {item.refs.map(n => {
+                const f = report.findings[n - 1];
+                return f && <p key={n}>{f.evidence}<br />研究 {n} · <ResearchSource finding={f} attachments={p.attachments} /></p>;
+              })}
+            </details>
+          </dd>
+        </div>)}
+        {[
+          ...(o ? [...(brand ? [['初步主张', o.proposition]] : [[strategy ? '消费洞察' : '创意主张', strategy ? c.choice : o.proposition]]),
+            ['品牌记忆', o.signature], ['换个品牌呢', o.swap], ['共同目标', o.goal], ['衡量方式', o.measure]] : []),
+          ['证据边界', c.limit], ['可能的替代', c.alternative], ['另一种解释', c.rival],
+          ['简报原文', c.proof], ['策略取舍', c.tradeoff], ['主画面建议', c.move], ['核实原选择', c.probe], ['比较广告', c.test]
+        ].map(([label, text]) => <div key={label}><dt>{label}</dt><dd>{text}</dd></div>)}
+      </dl>
+    </details>
+  </section>;
 }
 
 function Research({ p }: { p: Project }) {
@@ -409,8 +547,15 @@ export function TextStageOutput({
     case 'brief':
       return <Brief p={p} text={text} name={name} correct={correct} />;
     case 'research':
-      return <Research p={p} />;
+      return <><ConsumerInsight p={p} /><Research p={p} /></>;
     case 'strategy':
+      if(p.strategicRoutes?.length===3) return <>
+        <ConsumerInsight p={p} strategy text={text} />
+        <StrategyGrid plans={p.creativeTeam?.commerce?.length===3?p.creativeTeam.commerce:p.strategicRoutes}/>
+        <details className="pd-detail"><summary>查看策略依据</summary>
+          <StrategyOutput p={p} text={text.split('\n## 三条商业策略')[0]} name={name}/>
+        </details>
+      </>;
       return <StrategyOutput p={p} text={text} name={name} />;
     case 'copy':
       return <CopyOutput key={JSON.stringify([p.id, files.map((f) => f.url), text])} p={p} name={name} text={text} onChoose={onChoose} busy={busy} />;

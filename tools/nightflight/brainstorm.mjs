@@ -254,7 +254,8 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
           writeFileSync(path,checkedOriginal(s,image),{flag:'wx',mode:0o600});
           return {id:image.id,sha256:image.sha256,path};
         });
-        const result = await engine.review({...origin(round),roundNumber:round.number,images,signal,dir});
+        const result = await engine.review({...origin(round),roundNumber:round.number,
+          reviewVersion:director.version ?? '2.3',images,signal,dir});
         signal.throwIfAborted();
         for (const image of round.images) checkedOriginal(s,image);
         return {...result,originals:images.map(({id,sha256})=>({id,sha256})),reviewedAt:new Date().toISOString()};
@@ -439,7 +440,7 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
     check(draft.brief || draft.seed || refs.length || s.uploads.length || parentIds.length, '请先输入创意起点或选择参考图');
     const round = {id:randomUUID(), number:s.rounds.length + 1, ...draft, refs, mode, parentIds,
       status:'running', images:[]};
-    if (input.director===true) round.director = {version:'2.3',stage:'planning'};
+    if (input.director===true) round.director = {version:input.directorVersion ?? '2.3',stage:'planning'};
     s.rounds.push(round);
     Object.assign(s, draft, { refs:refs.filter(item => item.locked) });
     save(s);
@@ -456,6 +457,9 @@ export function createBrainstorm({root, db, check, body, parseAttachments,
     try {
       const input = read ? null : await body(req);
       controller.signal.throwIfAborted();
+      check(input?.directorVersion===undefined || (id && !operation && input.action==='start' &&
+        input.director===true && ['2.3','2.4','2.5'].includes(input.directorVersion)),
+        '仅在本轮开始并启用创意总监时可选择评审版本 2.3、2.4 或 2.5。');
       if (!id) {
         if (read) return send(200,{sessions:list.all()});
         return send(201,{session:await create(input,controller.signal)});

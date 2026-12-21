@@ -154,7 +154,7 @@ export function finalDecision({pages,receipts,pending,fast,changedPages=[],ready
 const policy='以 Brief 的本轮交付为准。影响本轮提案的标 impact=proposal。P0 只用于已证实的事实或数据错写、违反已确认要求、关键图文缺失或不可辨认。逐项定位出错的原字、数据或被挡住的位置。P1 用于可读的长句、换行、留白、美术和局部表达；建议改美观或加快阅读时填 P1。已注明品牌待定、客户待选等正常提案事项按实情保留。只影响后续制版、印刷或发布的待核资料标 impact=production、P1。';
 const operations='每项填页码、严重程度、问题、实际证据、改法和责任。operation=text 时给能在本页 title、眉标 label 或单条 points 找到的唯一原文 from、短的替换 to 和本版原材料逐字引用 quote。同义精简的 quote 可空。保持数据、限定和方向，已核事实写准，待核说明写清。图表口径混排时，在同页将有直接依据的数据分别写清各自对象和时期。gallery 对单张作品图加展框和极简展签。comparison 等比优化并排图。reflow 调中文断行。rhythm 调页脚对比和节奏。shadows 清理默认投影。凡需变更已定策略、主副标、补商品事实或重绘原图，用 hold 且给实际责任阶段。眉标或说明不准确可由版式改字。无法用上述改法完成的版式意见填 note。直修和 note 的 target 填 layout。非 text 项的 from、to、quote 填空。同一项在本批只报一次，P1 每页合并为最值得做的一条。';
 
-async function audit({call,plan,edition,round,selected,prior=[],verify=false,receipts,onEvent}) {
+async function audit({call,plan,edition,round,selected,prior=[],verify=false,receipts,onEvent,allRoles=false}) {
   const findings=[];
   const sequence=plan.pages.map(({number,role,title})=>({number,role,title}));
   async function readRole(role,numbers) {
@@ -176,7 +176,7 @@ async function audit({call,plan,edition,round,selected,prior=[],verify=false,rec
       response=await call([roles[role],
         '按附件顺序审页 '+numbers.join('、')+'。只判断自己的审稿职责。',
         verify || round>1?'逐项对照本批实际修后图、正文和旧意见，只交回新版仍存在的问题。':'结合全册页序读本批，逐页给证据。',
-        policy,operations].join('\n'),images,issueSchema(numbers),{delegate:true,context:JSON.stringify(context)});
+        plan.reviewPolicy??policy,operations].join('\n'),images,issueSchema(numbers),{delegate:true,context:JSON.stringify(context)});
     } catch(error) {
       if(error.code!=='MODEL_OUTPUT_LENGTH') throw error;
       const {model,threadId:completionId,inputPacketHash:inputSha256}=error.receipt;
@@ -192,7 +192,7 @@ async function audit({call,plan,edition,round,selected,prior=[],verify=false,rec
   }
   for (let i=0;i<selected.length;i+=4) {
     const numbers=selected.slice(i,i+4);
-    const active=round===1 ? Object.keys(roles) :
+    const active=round===1 || allRoles ? Object.keys(roles) :
       [...new Set(['craft',...prior.filter(issue=>numbers.includes(issue.page) &&
         (issue.level==='P0' || issue.operation==='text')).map(issue=>issue.role)])];
     const batches=await independentCalls(active,role=>readRole(role,numbers));
@@ -862,3 +862,6 @@ export async function reviewFinalDeck({project,manuscript,dir,call,onEvent,signa
       originalPptx:original.file,pptx:current.edition.file,sha256:current.edition.sha256,
       contact:current.contact.name,report:record.name}};
 }
+
+// Shared by the three complete proposals, with the same four-page review order.
+export {audit as auditEdition,python as editionTool};

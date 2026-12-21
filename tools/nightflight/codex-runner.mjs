@@ -1,3 +1,4 @@
+import {strategyDecision} from './decision-insight.mjs';
 import {autoFallbackBriefScope,broadCategoryLadder,macroResearchGaps,selectAestheticQuadrants} from './auto-pipeline.mjs';
 import {makeBriefCard} from './brief-intake.mjs';
 import {runCheckpointed,invalidOutput,independentCalls} from './call-checkpoints.mjs';
@@ -1093,6 +1094,18 @@ export async function ownGeneratedImage(result, codexHome) {
     if (/code.mode.host is disabled|enable .features.code_mode_host/i.test([stderr, ...errors].join('\n'))) {
       throw Error('Codex 工具宿主未启用，生图工具未能执行。请重启已更新的夜航服务，再重试视觉阶段。');
     }
+    // The native image call can be refused even when the enclosing CLI
+    // text turn succeeds. Never infer a throttle from a missing file alone.
+    const log=events.trim().split('\n').map(s=>{try{return JSON.parse(s)}catch{return null}});
+    const started=log.filter(e=>e?.type==='thread.started');
+    const last=log.findLast(e=>e?.type==='item.completed'&&e.item?.type==='agent_message')?.item.text;
+    if(started.length===1&&started[0].thread_id===result.threadId&&log.at(-1)?.type==='turn.completed'&&
+       !result.usageLimit&&!result.rateLimit&&!errors.length&&typeof last==='string'&&last.length<480&&
+       /(?:限流|429|too many requests|rate limit)/iu.test(last)&&
+       /未(?:能|成功)?(?:生成(?:图片|图像)|出图|交付图片)|没有生成图片|no image (?:was )?generated/iu.test(last)&&
+       !/额度|用量|上限|配额|预算|安全|政策|违规|拒绝|不允许|并非|不是限流|分钟|小时|秒后|retry.after|quota|minutes?|seconds?|billing|refused|safety/iu.test(last)){
+      throw Object.assign(Error('原生生图本轮报告限流且未生成图片，成功的镜头已保留。'),{code:'NATIVE_IMAGE_THROTTLED',threadId:result.threadId});
+    }
     throw Error('本次 Codex 会话未留下原生生图文件，未能交付图稿。'+(errors[0] ? '执行记录：'+String(errors[0]).slice(0,350) : '请查看视觉阶段的本机执行回执。'));
   }
   const names = (await readdir(folder,{withFileTypes:true})).filter(entry=>entry.isFile() && /\.png$/i.test(entry.name));
@@ -1400,7 +1413,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
     dir = await realpath(dir);
     const desktop = process.env.ONEPITCH_TEXT_EXECUTABLE
       ? await desktopTextProvider(process.env.ONEPITCH_TEXT_EXECUTABLE,signal,onEvent) : null;
-    if (stage==='copy' && !historicalPanels && !/^deepseek(?:[-_/]|$)/i.test(desktop?.profile.model ?? '')) {
+    if (stage==='copy' && !historicalPanels && !(project.fullProposal && !desktop) && !/^deepseek(?:[-_/]|$)/i.test(desktop?.profile.model ?? '')) {
       throw Error('请先在夜航的文字 API 设置中选择 DeepSeek，再重试文案与主题');
     }
     const [label, assignment] = stages[stage];
@@ -1444,6 +1457,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
         if (desktop && /未返回有效 JSON|未返回模型身份/.test(error.message)) throw invalidOutput(error.message);
         if (stage==='final' && error.code==='MODEL_OUTPUT_LENGTH') throw error;
         if (desktop) throw Error((stage === 'visual' && !schema ? '生图' : images.length ? '视觉理解' : '文字')+' API 调用失败：'+error.message, {cause:error});
+        if (error.receipt?.usageLimit) throw Error('本机 Codex 用量已达上限。额度恢复后可重试当前阶段。');
         if (error.receipt?.rateLimit) throw Error('本机 Codex 已达使用限额，请稍后重试');
         throw Error('本机 Codex 调用失败（'+(error.code || error.message)+'）。请检查 Codex 登录、连接与本地阶段回执后重试', {cause:error});
       }
@@ -1592,6 +1606,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
             '从主参考看清布局、景别、背景和局部动作的关系。主参考有背景时，用本案场景重画完整背景，人物、物件、地景和特色图形按本案创作。字体看字形和字重，文字位置由布局决定。',
             '当前输入的图号和用途见 referenceHandoff。主参考提供本张的创作借鉴，共用品牌图提供已有品牌约束。auxiliaryNotes 是文字线索。',
             '保留简报的必要约束和本载体已确认的文字。',
+            '按本案策略与人工已选方向，把第一眼的趣味、产品怎样起作用和人的感受落在同一处可见关系上。可用动作留下的痕迹唤起感受，无需另加笑脸。换同品仍成立时，找一处与本品牌真实有关的形态或用法。不得杜撰功能或增加画面文字。',
             posterSlogan && '把本方向的完整 slogan「'+posterSlogan+'」作为清楚可读的主标题排入成图。按空间需要换行，保留原字、数字和标点。',
             packaging && '包装本体只使用确认过的品牌、品名、规格和商品信息。提案方向名和 slogan 只用来指导包装画面。区分盒身字样、价签和画面其他文字。',
             best ? '第一张输入图为上一批原稿。保留成立处，结合用户意见和前版问题改稿。'+best.visual.reason : '',
@@ -1863,8 +1878,10 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
       return {artifacts,finalReview};
     }
     if (stage === 'research') {
-      if (project.researchDigestOnly) return {...await editResearchDigest(call,project.research.findings,project),artifacts:[]};
-      const {research,body,imageArtifacts} = await researchReport({call,dir,inputs,project,onEvent,dependencies:researchDependencies,signal});
+      if (project.researchDigestOnly) return {...await editResearchDigest(call,project.research.findings,project,onEvent),artifacts:[]};
+      const {research,body,imageArtifacts} = project.fullProposal && !desktop && !project.attachments.length
+        ? await (await import('./route-research.mjs')).publicFieldwork({call,dir,project,onEvent,signal})
+        : await researchReport({call,dir,inputs,project,onEvent,dependencies:researchDependencies,signal});
 
       const skill = rules.find(rule => /^name: design-research-lead$/m.test(rule));
       const methodVersion = skill?.match(/^  version: (\S+)$/m)?.[1];
@@ -1874,10 +1891,17 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
     }
     if (stage === 'strategy') {
       const carrier = strategyCarrier(project,inputs) ?? 'general';
+      const decisionStudy=await strategyDecision({project,call,onEvent});
+      const strategyInput=decisionStudy?{...project,research:{...project.research,decisionStudy}}:project;
       const skill=await readFile(join(repo,'skills/strategy-one-pager/SKILL.md'),'utf8');
-      const {body,...handoff}=await makeStrategyOnePager({call,project,inputs,carrier,onEvent,signal,rules:[...rules,skill]});
+      const {body,...handoff}=await makeStrategyOnePager({call,project:strategyInput,inputs,carrier,onEvent,signal,rules:[...rules,skill]});
+      if(project.fullProposal && body) {
+        const plans=await (await import('./route-strategy.mjs')).createStrategies({call,project:strategyInput,body,onEvent});
+        await addText(plans.body);
+        return {artifacts,...handoff,decisionStudy,strategicRoutes:plans.strategicRoutes,strategyChecks:plans.strategyChecks};
+      }
       await addText(body);
-      return {artifacts,...handoff};
+      return {artifacts,...handoff,decisionStudy};
     }
     if (stage === 'copy') {
       const {body,directions,copyReview} = await runCopyReview({call,project,inputs,rules,dir,onEvent,singleOwner:!historicalPanels});
@@ -1902,7 +1926,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
       };
       return executeStage(call,dir);
     }
-    if (!['visual','copy'].includes(stage) && !manuscript) return executeStage(directCall,dir);
+    if (!['visual','copy'].includes(stage) && !manuscript && !(project.fullProposal && ['brief','research','strategy'].includes(stage))) return executeStage(directCall,dir);
     checkpointDir ??= join(dir,'.call-checkpoints');
     return runCheckpointed(checkpointDir,async cached=>{
       const call=async(instruction,images=inputs.images,schema=textSchema,task={})=>{
@@ -1913,6 +1937,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
         const result=await cached(key,async correction=>{
           try {
             const response=await directCall(instruction,images,schema,task,correction);
+            task.validateResponse?.(response.parsedOutput);
             if(!schema && !response.original) response.original=await ownGeneratedImage(response,await realpath(codexHome));
             return response;
           } catch(error) {
@@ -1925,7 +1950,7 @@ export function createStageRunner({binary, model, historicalPanels = false, rese
         }
         return result;
       };
-      if(stage==='copy' || stage==='final') return executeStage(call,dir,cached);
+      if(stage==='copy' || stage==='final' || (project.fullProposal && stage!=='visual')) return executeStage(call,dir,cached);
       const work=await mkdtemp(join(dir,'.visual-pass-'));
       try {
         const result=await executeStage(call,work,cached);
