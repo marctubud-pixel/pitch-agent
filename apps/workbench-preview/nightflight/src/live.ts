@@ -224,7 +224,7 @@ type RefinedReview = {
   report: string;
 } & ({outcome: 'ready'; acceptedAt?: string} | {outcome: 'blocked'; returnStage: StageId});
 
-export type DeckStyle = 'bento' | 'editorial' | 'consulting';
+export type DeckStyle = 'bento' | 'editorial' | 'consulting' | 'moon' | 'press' | 'film';
 export interface TeamJudge {
   main: string;
   alts?: string[];
@@ -313,6 +313,9 @@ export interface Project extends Summary {
   finalReview?: RefinedReview | {outcome: 'pass' | 'return'; reason: string};
   deckStyle?: DeckStyle;
   canSwitchDeckStyle?: boolean;
+  deckEdition?: 'full'|'talk'|'director';
+  directionStudy?: {name:string;source:string;total:number;edition?:'full'|'talk'|'director'};
+  directionActivity?: 'sampling' | 'rendering';
   awaitingLayoutReview?: boolean;
   revision: number;
   mode: Mode;
@@ -352,7 +355,7 @@ export interface Project extends Summary {
   attachments?: (Asset & {visualOnly?: boolean})[];
   feedback?: { text: string; at: string }[];
 }
-export type Action = 'pick_kv' | 'lock_route' | 'unlock_route' | 'revise_route' | 'accept_route' | 'restore_version' | 'confirm_brief' | 'message' | 'choice' | 'retry' | 'pause' | 'adopt' | 'render_manuscript' | 'research_again' | 'research_continue' | 'research_digest' | 'accept_final' | 'deck_style' | 'review_direction';
+export type Action = 'pick_kv' | 'lock_route' | 'unlock_route' | 'revise_route' | 'accept_route' | 'restore_version' | 'confirm_brief' | 'message' | 'choice' | 'retry' | 'pause' | 'adopt' | 'render_manuscript' | 'research_again' | 'research_continue' | 'research_digest' | 'accept_final' | 'deck_style' | 'review_direction' | 'study_directions' | 'choose_direction';
 const statusName = { running: '进行中', waiting: '等你决定', failed: '已中断', done: '已完成' };
 type ResearchStatus = Summary & Partial<Pick<Project, 'delivery' | 'mode' | 'briefScope' | 'research' | 'researchFollowup' | 'canRequestStrategy' | 'layoutDraftOnly' | 'layoutMaterialsOnly'>>;
 export const researchQuestion = (p: ResearchStatus) =>

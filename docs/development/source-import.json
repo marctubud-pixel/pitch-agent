@@ -2251,16 +2251,16 @@
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/App.tsx": {
-      "sha256": "473dd311e954533a0c38949313e4170d0f3ec4e3669878ef51e67727622ac62f",
-      "reason": "接入创意团队、七阶段提案、选定案修改与十稿试选，保留普通提案和独立脑暴。向本机首页提供最近项目名和资料库入口。"
+      "sha256": "e1e18587dd1a6a3c5b80fb7b88ff5efc9e6e78e3e303de5a58b0693c119c2475",
+      "reason": "登记试排与选样操作，保留三案、十稿和脑暴入口。"
     },
     "apps/workbench-preview/nightflight/src/components/Attachments.tsx": {
       "sha256": "1bd9cd31bbfe89a109a4c992a2d3c62167d15fd6b58b450b890861f148cfc45f",
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/components/ChatPanel.tsx": {
-      "sha256": "cd75d0f0de164863dba9040d77426461d5052ba42c618528324ff8b555d36ab3",
-      "reason": "完整提案按当前选定案提交意见，区分整案返修和单案复验。"
+      "sha256": "c86af4ca2b1c7321ff3e5d73914af424acaee3413cc89854960a0f8b53e976b1",
+      "reason": "在常规稿件排版和终审预览中折叠显示试排入口，沿用三案单案反馈。"
     },
     "apps/workbench-preview/nightflight/src/components/DetailSheet.tsx": {
       "sha256": "434281dad7f5c7d29c84601a25fed57a529021eafea6fcb6ca53f9b2175c1f1e",
@@ -2287,8 +2287,8 @@
       "reason": "支持创意团队提案、Agent 视图和紧凑的完整提案导航。"
     },
     "apps/workbench-preview/nightflight/src/components/Workspace.tsx": {
-      "sha256": "c72f046818a13bc8c41d61ca6f1fe86e96821923b2ffa2b6a05002271965919b",
-      "reason": "四栏工作区支持延展与样机交付物计数，保持主视觉缩略图区纯净。接入同版交付判断、必改返工或可逆的版本历史。"
+      "sha256": "aaf7dd4e2506463a7eb972ab84109c9415b71a3c56603b647794b6cbbe0d7a21",
+      "reason": "区分制作样张、选样排版和原有排版状态。"
     },
     "apps/workbench-preview/nightflight/src/data/project.ts": {
       "sha256": "60228d35b264dc7931e60a0e00b060574f09c5ad40340ab4956e8a6763d65d8f",

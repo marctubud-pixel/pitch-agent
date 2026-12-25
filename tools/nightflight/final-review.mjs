@@ -66,7 +66,7 @@ async function readEdition(artifacts,plan,dir,signal) {
     const planned=plan.pages[index];
     const ref=numbered.find(item=>item.renderPage===number);
     const id='P'+String(number).padStart(2,'0');
-    const allFigures=[...plan.figures,...(plan.derivatives ?? [])];
+    const allFigures=[...plan.figures,...(plan.derivatives ?? []),...(plan.peerImages ?? [])];
     const expected=planned.figures.map(id=>allFigures.find(figure=>figure.id===id));
     const pictures=slide.nodes.filter(node=>node.kind==='image').map(({image})=>({
       name:image.id,sha256:sha(Buffer.from(image.data.split(',')[1],'base64')),
@@ -653,6 +653,7 @@ function prepareEdits(plan,issues,oldEdition) {
       if (issue.operation==='note') throw Error('本项留给版式人工判断');
       if (issue.operation==='text') {
         const locked=slide.role==='strategy' ? 'strategy' :
+          slide.editorial && slide.role==='direction' ? 'copy' :
           issue.from && slide.points.some(point=>/^(?:主标|副标) · /u.test(point) && point.includes(issue.from)) ? 'copy' : null;
         if (locked) {
           remaining.push({...issue,operation:'hold',target:locked,blockedBy:'已定策略和主副标需提案人确认'});

@@ -184,7 +184,7 @@ export function Decisions({ p, act, busy }: { p: Project; act: Act; busy: boolea
     return (
       <div className="msg kind-decision appear">
         <div className="msg-body">
-          {p.layoutMaterialsOnly ? '编稿材料包已保存，打开版式下载。' : '逐页稿已保存，打开版式查看。'}
+          {p.layoutMaterialsOnly ? '编稿材料包已保存，打开版式下载。' : '逐页稿已保存，可以在版式里试排或直接出稿。'}
         </div>
       </div>
     );

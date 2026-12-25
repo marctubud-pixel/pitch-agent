@@ -22,7 +22,7 @@ const descriptions={
   present:'用递礼和手提展示礼盒正面与真实拿取比例。',
   retail:'用货架和近距离取用检验包装能否被认出。',
 };
-const everyday=['phone','metro','elevator','mall','outdoor','studio'];
+const everyday=['phone','metro','elevator','mall','outdoor','highway','studio'];
 const travel=['station','airport','bus','rail'];
 const packaging=['carry','use','store','cooler','shelf','gifting','gift'];
 const packChoices={
@@ -58,7 +58,8 @@ const channels={
   metro:/地铁|轨道交通|subway|metro/iu,
   elevator:/电梯|梯媒|楼宇广告|elevator/iu,
   mall:/商场|购物中心|商圈|商厦|中庭|mall/iu,
-  outdoor:/户外|高速公路|高炮|街头大屏|户外大牌|billboard|outdoor/iu,
+  outdoor:/户外(?!\s*(?:高速|公路|高炮|立柱))|街头大屏|(?<!highway )billboard|outdoor/iu,
+  highway:/高速公路|高炮|(?:高速|公路|户外|路旁)(?:旁|边|沿线)?(?:大型)?(?:立柱|广告牌|路牌)|highway billboard/iu,
   station:/火车站|铁路车站|铁路枢纽|候车厅|铁路客运站|train station/iu,
   airport:/机场|航空港|航站楼|候机|登机口|airport/iu,
   bus:/公交|巴士|候车亭|bus stop/iu,
@@ -94,6 +95,7 @@ function mediaRules(target,text){
     };
     if(target==='kv'){
       group(/交通枢纽|交通场站/u,travel);
+      if(block && /户外(?!大屏|高炮|立柱)/u.test(clause))denied.add('highway');
       if(block)group(/线下媒体|线下广告|户外媒介/u,[...everyday.filter(id=>id!=='phone'),...travel]);
       if(/只做线上|仅限线上|只投线上/u.test(clause))group(/线上/u,['phone']);
     }else{

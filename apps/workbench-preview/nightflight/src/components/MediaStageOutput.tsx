@@ -1,5 +1,6 @@
 import { VisualReview, type CandidateReview } from '../../../src/proposal/qingyu-visual/VisualReview';
 import { useState } from 'react';
+import { DirectionStudio } from './DirectionStudio';
 import { deliveryLabel, isDeckPreview, safeURL, visualCandidateStatus, type Artifact, type DeckStyle, type Project } from '../live';
 import type { Act } from './ChatPanel';
 import { VisualImageGallery, type GalleryDirection } from '../../../src/proposal/qingyu-visual/VisualImageGallery';
@@ -238,6 +239,7 @@ export function MediaStageOutput({
     });
     return <section className="block" data-artifact={result.name}>
       <h2>{p.layoutMaterialsOnly ? '编稿材料包' : '逐页稿'}</h2>
+      {!p.layoutMaterialsOnly && <DirectionStudio key={p.id} p={p} act={act} busy={busy} />}
       {p.canRenderManuscript && <button type="button" className="btn btn-dark" disabled={busy}
         onClick={()=>act('render_manuscript','确认逐页稿并排版')}>按逐页稿排版</button>}
       <ul className="plain-list">
@@ -267,6 +269,7 @@ export function MediaStageOutput({
           提案预览
           <DeckStyleSwitcher p={p} act={act} busy={busy} />
         </h2>
+        <DirectionStudio key={p.id} p={p} act={act} busy={busy} />
         {deck ? <DeckPreview key={deck.url} file={deck} foldIndex outline={outline} /> : <p>本版可下载 PPTX，在线预览尚未就绪。</p>}
         {p.awaitingLayoutReview && p.status==='waiting' &&
           <button type="button" className="btn btn-dark" disabled={busy} onClick={()=>void act('review_direction','')}>送交终审</button>}
@@ -290,6 +293,7 @@ export function MediaStageOutput({
             {priorFinal ? '退回的提案' : proof ? '精修版提案' : '本版提案'}
             {!priorFinal && <DeckStyleSwitcher p={p} act={act} busy={busy} />}
           </h2>
+          {!priorFinal && <DirectionStudio key={p.id} p={p} act={act} busy={busy} />}
           {!priorFinal && p.delivery && <div className={'nf-clearance '+(p.delivery.cleared?'ok':'')} role="status">
             <strong>{deliveryLabel(p)}</strong><span>{p.delivery.reason}</span>
           </div>}

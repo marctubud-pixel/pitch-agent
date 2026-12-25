@@ -134,7 +134,7 @@ export function App() {
   useEffect(() => {
     if (!workspace || !p || p.creativeTeam) return;
     const finalDecision = p.stage==='final' && ['ready','blocked'].some(outcome=>p.finalReview?.outcome===outcome);
-    if (p.status === 'waiting' && p.stage !== 'research' && !p.awaitingLayoutReview && !finalDecision && lastStatus.current !== 'waiting') setChat(true);
+    if (p.status === 'waiting' && p.stage !== 'research' && !p.awaitingLayoutReview && !p.directionStudy && !p.layoutDraftOnly && !finalDecision && lastStatus.current !== 'waiting') setChat(true);
     if (p.status === 'done' && lastStatus.current && lastStatus.current !== 'done') {
       if (p.kvSprint || skipCelebration.current || p.delivery?.cleared===false) {
         skipCelebration.current = false;
@@ -234,7 +234,8 @@ export function App() {
     setBusy(true);
     error('');
     generation.current++;
-    if (kind === 'deck_style') skipCelebration.current = true;
+    const restyling = kind === 'deck_style' || kind === 'study_directions' || kind === 'choose_direction';
+    if (restyling) skipCelebration.current = true;
     try {
       const attachments = files?.length ? await Promise.all(files.map(encodeFile)) : undefined;
       const d = await api<{ project: Project }>(endpoint(id) + '/action', {
@@ -243,12 +244,13 @@ export function App() {
         attachments,
         ...options,
         expectedRevision:
-          kind.endsWith('_route') || kind === 'pick_kv' || kind === 'pause' || kind === 'retry' || kind === 'message' || kind === 'confirm_brief' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind === 'research_digest' || kind === 'accept_final' || kind === 'deck_style' || kind === 'review_direction' ? p.revision : undefined,
+          kind.endsWith('_route') || kind === 'pick_kv' || kind === 'pause' || kind === 'retry' || kind === 'message' || kind === 'confirm_brief' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind === 'research_digest' || kind === 'accept_final' || restyling || kind === 'review_direction' ? p.revision : undefined,
         opId: crypto.randomUUID(),
       });
       generation.current++;
       if (hash().split('?')[0] === '/p/' + id) {
         put(d.project);
+        if(restyling){open({id:'layout'});setChat(false)}
         if(kind==='lock_route'||kind==='unlock_route'){open(undefined);setChat(false)}
       }
       return true;

@@ -1,3 +1,5 @@
+import {hasReviewCopy} from './client-copy.mjs';
+import {bindSuggestion} from './creative-director.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
@@ -118,6 +120,27 @@ export async function collectManuscriptMaterials(project, dir) {
       } catch {}
     }
   }
+  const peerImages = [];
+  for (const [index, finding] of research.findings.entries()) {
+    if (!sourceChapters.peers.includes(finding.chapter)) continue;
+    for (const ref of finding.images ?? []) {
+      if (typeof ref?.name !== 'string' || !/\.(?:png|jpe?g)$/iu.test(ref.name)) continue;
+      const art = artifacts.find(a=>a.stage==='research' && a.kind==='image' && a.name===ref.name);
+      if (!art) continue;
+      const file = await attemptFile(root,art).catch(()=>null);
+      if (!file || (ref.sha256 && ref.sha256!==file.sha256)) continue;
+      // Optional research references must be readable by the native deck renderer.
+      if (!file.bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')) &&
+          !file.bytes.subarray(0,3).equals(Buffer.from('ffd8ff','hex'))) continue;
+      const known=peerImages.find(x=>x.sha256===file.sha256);
+      if (known) {
+        if (!known.findingIndices.includes(index)) known.findingIndices.push(index);
+        continue;
+      }
+      peerImages.push({id:'R'+(peerImages.length+1),name:art.name,sha256:file.sha256,
+        title:ref.title || finding.source || '',observation:ref.observation || '',findingIndices:[index]});
+    }
+  }
   const {body: _copyBody, ...copyIdentity} = copy;
   const materials = {
     project:{title:project.title, id:project.id, mode:project.mode, revision:project.revision,
@@ -133,6 +156,7 @@ export async function collectManuscriptMaterials(project, dir) {
     adoption:{at:project.visualAdoption.at, explanation:project.visualAdoption.overrideReason ?? ''},
     feedback:project.feedback?.map(f=>f.text) ?? [],
     ...(derivatives.length ? { derivatives } : {}),
+    ...(peerImages.length ? { peerImages } : {}),
   };
   return {materials, originals};
 }
@@ -141,10 +165,23 @@ const str={type:'string'};
 const strings={type:'array',items:str};
 const object=properties=>({type:'object',required:Object.keys(properties),properties,additionalProperties:false});
 const readingSchema=object({composition:str,legibleText:strings,visibleDetails:strings,uncertain:strings});
-const slideRoles={brief:'需求回顾',trend:'趋势洞察',peers:'同类参考',insight:'洞察小结',strategy:'核心策略',
-  execution:'执行展开',direction:'方向阐述',work:'成品展示',compare:'横向对比',decision:'决策与待确认'};
-const slideOrder=[['brief'],['trend','peers','insight'],['strategy'],['execution'],['direction','work'],['compare'],['decision']];
-const sourceChapters={trend:['行业与市场','人群与接触情境'],peers:['竞争与同类传播']};
+const slideRoles={
+  brief:'课题解读',
+  trend:'趋势洞察',
+  audience:'人群与场景洞察',
+  peers:'同类参考',
+  insight:'破题机会小结',
+  strategy:'核心策略',
+  execution:'视觉与信息总法则',
+  overview:'创意方向总览',
+  direction:'方向概念与调性',
+  work:'成品展示',
+  breakdown:'设计拆解与细节',
+  compare:'横向比选与推荐',
+  decision:'落地深化与推进',
+};
+const slideOrder=[['brief'],['trend','audience','peers','insight'],['strategy'],['execution'],['overview'],['direction','work','breakdown'],['compare'],['decision']];
+const sourceChapters={trend:['行业与市场','人群与接触情境'],audience:['人群与接触情境'],peers:['竞争与同类传播']};
 const evidenceRoles=new Set([...Object.keys(sourceChapters),'insight']);
 const skillRoot=new URL('../../skills/ppt-slide-script/',import.meta.url);
 const skillFiles=['SKILL.md','references/proposal-blueprints.md','references/copy-polish-rules.md'];
@@ -165,7 +202,7 @@ const draftSchemaFor=figures=>object({
   chapters:{type:'array',minItems:3,maxItems:5,items:object({title:str,pages:{type:'array',items:object({
     role:{type:'string',enum:Object.keys(slideRoles)},title:str,points:{...strings,maxItems:4},
     figureId:{type:'string',enum:['',...figures.map(f=>f.id)]},imageNote:str,
-    sourceIndices:{type:'array',items:{type:'integer'}},internalNote:str,visibleQuotes:strings,
+    sourceIndices:{type:'array',items:{type:'integer'}},internalNote:str,visibleQuotes:strings,stageLine:str,stageAnchor:str,stageSubject:str,
   })}})},
   closing:str,
 });
@@ -180,8 +217,11 @@ export async function formatManuscriptInput(materials) {
     ...skill.map((body,i)=>'## '+skillFiles[i]+'\n\n'+body.trim()),
     '## 夜航交付字段',
     '本次只执行 Stage 1。完整执行上面的选模板、编稿、精简和朗读检查。按 JSON Schema 交回正文，夜航负责页面编号。cover 写封面，chapters 写目录所用的 3–5 个短章名及各章正文，closing 写封底一句话。附录中的页码是示例。章名不要编号、页码、页数或方案答案。每页 title 是客户看到的大字，points 是简短要点，无正文填 []。',
-    '所有章连起来的 role 顺序固定为：brief 一页 → trend、peers、insight 按需要分别写证据页 → strategy 一页且 points=[] → execution（有执行要点时） → 每个 figure 依次写一页 direction 和至少一页 work → 多图时 compare 一页 → decision 一页。每章标题只作目录。比较、推荐与决定归正文最后，策略摘要和作品细节写进各自的角色。返回前逐项核对这一顺序。',
-    '从 brief 开始。趋势或人群洞察用 trend，同类做法用 peers，两组有已用研究材料时各写一页。只有能改变策略判断的新证据才加 insight，别另起一页复述需求、同类案例或缺口。每页保留能推出策略的两三条依据，大而宽泛又不影响设计的总量数据留在材料包。只有这三类证据页填 sourceIndices，使用 research.findings 从 0 开始的原下标，可对照 sections.evidenceIndices。趋势选行业／人群出处，同类只选竞品出处。用「在某调查中」写清范围，样本边界写在事实中。标题也要受原样本与数据约束。部分机构的尝试不能写成行业普遍做法，场景占比不能写成高频或首位，除非原统计确实支持。',
+    '所有章连起来的 role 顺序固定为：brief（课题解读与核心商业挑战） → trend（行业与品类趋势） → audience（目标人群与真实接触/购买场景痛点，有人群研究时单列一页） → peers（同类参考与同质化诊断，有竞品实图时自动配实图矩阵） → insight（破题机会小结：消费痛点 × 竞争空隙 × 本品优势的收敛交集） → strategy（核心策略一页，points=[]） → execution（视觉与信息总法则） → overview（多方向时用 1 页总览三个创意方向的定位分工与切入视角） → 每个 figure 依次写 direction（概念破题与广告主副标）→ work（主画面定稿纯图展示，points=[]）→ breakdown（设计拆解与细节释义：视觉阅读层级、色彩与图形语言、媒介适配或材质工艺看点） → 多图时 compare（多维横向比选与乙方主推建议） → decision（落地深化节奏与方向拍板）。返回前逐项核对这一顺序。',
+    '同一轮为现场演讲提供可选的创意改写。只有 brief、insight、audience、breakdown 可填写。stageLine 写 4 至 20 字能让人想象出动作的日常短句。先想三句，再选最具体的一句。stageAnchor 逐字抄录本页 title 或某一点中与短句对应的连续原话，限 4 至 90 字。stageSubject 写这段话里且本项目作品观察中都可见的一个具体物件，找不到就留空。只调原句语序、删修饰语、补口语连接词。不能添加卖点、结论、数字、效果或改变语气，不要重写已确认文案。数据、引文、限制条件、缺材料或不适合改写的页三个字段均填空字符串。不要把候选混入正文或内部备注。',
+    '先想清楚听众在这一页需要决定或记住什么，再写标题。标题给出具体判断，第一条只补充听众最需要的依据，后面的说明各自写成可以独立讲述的完整句。不要靠截去限定词、数字的分母和年份来缩短句子。',
+    '有多个设计方向时，按实际原图顺序分别写出可见细节和最适合的情境。建议写明成立的条件。不要凭顺序代选。把已确认的主标、副标和策略整句保留。执行与落地页把可以现在决定的动作和还要核对的依据分开。internalNote 仅放内部事项，不放客户需要听到的内容。',
+    '所有模式仅用有依据的主张。客户页和讲稿不收内部核对话术，必要的样本边界保留在事实中。多案自动编稿须有独立 insight、overview 和每案 work 之后的 breakdown。有「人群与接触情境」时加 audience。已有研究的 trend 和 peers 按出处逐一写，引用同类研究时只用本页对应图。协作或单案可按需取舍。方向页只用已批准的文案与本图原文，推荐和决定留到最后。',
     '统计数字须保留原题项的对象和选项范围。原文以「或」合并两个选项时，必须保留两项或去掉百分比。不同调查和样本的结果分别表述，标题只概括一个样本的事实或中性主题，避免把不同样本写成同一人群同时具有的偏好。',
     'strategy 的 title 逐字沿用同版策略的核心句，points 填 []。夜航从同版原件绑定核心句。有视觉、触点或拍摄执行内容时用下一页 execution 展开。按 figures 的次序逐案连写。每案 direction 的 points 可填一条尚未实现的创意构想，以「拟」或「可试」开头；实际画面重点填 visibleQuotes。主副标由夜航按原文插入，imageNote 留空，由夜航将本案原图绑定到分屏。后接 work 整版呈现同一张原图，纯图页 points 填 []。这两种页的 figureId 填本案实际采用图号，其他角色留空。',
     'work 和 compare 的 imageNote 只写横竖幅、怎么摆和必要的看点。图号与文件名由夜航附上，不在这两类页的 imageNote 重写文件名。需要哪张素材就标 [待补充: …]，纯文字页 imageNote 留空。网页案例有可核对的出处但未交原图时，可以写文字观察或留缺图位。没有登记原图比例时只写横幅或竖幅，别照搬模板里的比例。',
@@ -393,6 +433,7 @@ function normalizeAutoDraft(draft, materials) {
     if (!cleaned || figures.some((f) => cleaned.includes(f.name))) return fallback;
     return cleaned;
   };
+  let lastFigureId = '';
   for (const chapter of draft.chapters) {
     if (!Array.isArray(chapter?.pages)) continue;
     for (const p of chapter.pages) {
@@ -401,6 +442,13 @@ function normalizeAutoDraft(draft, materials) {
       if (typeof p.imageNote !== 'string') p.imageNote = '';
       if (typeof p.internalNote !== 'string') p.internalNote = '';
       if (typeof p.figureId !== 'string') p.figureId = '';
+      if (['direction', 'work', 'breakdown'].includes(p.role)) {
+        if (p.figureId) lastFigureId = p.figureId;
+        else if (p.role === 'breakdown' && lastFigureId) p.figureId = lastFigureId;
+      } else {
+        lastFigureId = '';
+        p.figureId = '';
+      }
       if (!Array.isArray(p.sourceIndices)) p.sourceIndices = [];
       if (!Array.isArray(p.points)) p.points = [];
       p.points = p.points.map(cleanLine).filter((pt) => p.role === 'compare' || nonempty(pt)).slice(0, 4);
@@ -427,6 +475,9 @@ function normalizeAutoDraft(draft, materials) {
         p.points = firstPoint
           ? [/^(?:拟|可(?:试|尝试|考虑|在|用|保留|采用))/u.test(firstPoint) ? firstPoint : '可试：' + firstPoint]
           : [];
+      } else if (p.role === 'breakdown') {
+        p.imageNote = '';
+        p.visibleQuotes = [];
       } else if (p.role === 'compare') {
         p.imageNote = safeNote(p.imageNote, '三案采用图横向并排对照');
         const rawQuotes = Array.isArray(p.visibleQuotes) ? p.visibleQuotes.map(cleanLine) : [];
@@ -481,6 +532,7 @@ function checkDraft(draft, materials) {
     require(rank(p.role)>=rank(previous.role),'第 '+(i+3)+' 页 '+p.role+' 排在 '+previous.role+' 后，请依需求、研究、策略、执行、各案、比较、决定的顺序调页');
   }
   for (const [role,chapters] of Object.entries(sourceChapters)) {
+    if (role === 'audience') continue;
     const provided=research.sections?.some(section=>chapters.includes(section.chapter));
     if (provided) require(count(role)>0,slideRoles[role]+'已有可用依据，须有独立 '+role+' 页');
   }
@@ -494,25 +546,42 @@ function checkDraft(draft, materials) {
     checkMeasuredOptions(p,research.findings);
   }
   const figuresById=new Set(figures.map(f=>f.id));
-  const works=pages.filter(p=>p.role==='direction' || p.role==='work');
+  const works=pages.filter(p=>p.role==='direction' || p.role==='work' || p.role==='breakdown');
   const groups=works.filter((p,i)=>i===0 || p.figureId!==works[i-1].figureId);
   require(groups.length===figures.length && groups.every((p,i)=>p.role==='direction' && p.figureId===figures[i].id) &&
     count('direction')===figures.length && figures.every(f=>works.some(p=>p.role==='work' && p.figureId===f.id)) &&
-    pages.every(p=>p.role==='work'||p.role==='direction' ? figuresById.has(p.figureId) : !p.figureId),
+    pages.every(p=>['work','direction','breakdown'].includes(p.role) ? figuresById.has(p.figureId) : !p.figureId),
   '逐案先阐述再展示实际采用图，图号次序为 '+figures.map(f=>f.id).join('、'));
-  require(works.filter(p=>p.role==='direction').every(p=>!p.imageNote.trim()), '方向阐述页的分屏图位由夜航按 figureId 添加，imageNote 留空');
+  require(works.every((p,i)=>p.role!=='breakdown' || (works[i-1]?.role==='work' && works[i-1].figureId===p.figureId)),
+    '设计拆解必须紧接同一幅作品，不能跨案借图');
+  require(works.filter(p=>p.role==='direction' || p.role==='breakdown').every(p=>!p.imageNote.trim()), '方向阐述与设计拆解页的分屏图位由夜航按 figureId 添加，imageNote 留空');
   require(works.filter(p=>p.role==='work').every(p=>!p.points.length), '作品展示页保留整张图，正文 points 填 []');
   require(pages.filter(p=>p.role==='work' || p.role==='compare').every(p=>nonempty(p.imageNote) &&
     figures.every(f=>!p.imageNote.includes(f.name))), '作品与并排页的 imageNote 写摆放方式即可，原图文件名由夜航加入');
   require(count('compare')===(figures.length>1?1:0) && !pages.some(p=>p.role!=='decision' &&
     /(?:建议采用|推荐|主推|首选)[\s《「]*(?:方向\s*[ABC甲乙丙]|[ABC甲乙丙][1-3案])/u.test([p.title,...p.points].join('\n'))),
   '多案展示后并排一次，全案推荐或决定留在最后一页');
+  const isAuto = materials.project?.mode === 'auto';
+  if (isAuto && figures.length >= 2) {
+    const hasAudienceResearch = research.sections?.some(section => sourceChapters.audience.includes(section.chapter));
+    if (hasAudienceResearch) {
+      require(count('audience') >= 1, 'auto 多案提案已有「人群与接触情境」调研，须有独立 audience 页');
+    }
+    require(count('insight') >= 1, 'auto 多案提案须在研究后设置独立 insight（破题机会小结）页');
+    require(count('overview') >= 1, 'auto 多案提案须在逐案展开前设置独立 overview（创意方向总览）页');
+    require(figures.every(f => works.some(p => p.role === 'breakdown' && p.figureId === f.id)),
+      'auto 多案提案每套采用方案须包含独立 breakdown（设计拆解与细节）页');
+  }
+  for (const p of [draft.cover,...draft.chapters,...pages,{title:draft.closing}]) {
+    require(!hasReviewCopy([p.title,p.subtitle,...(p.points ?? [])].join(' ')),
+      '客户提案页不得出现内部质检免责语或索取证明的制作指令，保留实际来源和范围');
+  }
   checkPackagedDraft(pages,materials);
   checkVisualDraft(pages,figures,materials.brief.original);
 }
 
 function buildManuscriptPlan(draft, materials) {
-  const {project,figures,copy,research,brief,strategy,adoption,derivatives=[]}=materials;
+  const {project,figures,copy,research,brief,strategy,adoption,derivatives=[],peerImages=[]}=materials;
   const approvedCore=coreStrategy(strategy);
   const figuresById=new Map(figures.map(f=>[f.id,f]));
   const copyByDirection=new Map(copy.directions.map(d=>[d.name,d]));
@@ -527,7 +596,9 @@ function buildManuscriptPlan(draft, materials) {
   add({role:'cover',title:draft.cover.title,points:[draft.cover.subtitle].filter(nonempty),imageNote:draft.cover.imageNote});
   add({role:'contents',title:'目录',points:draft.chapters.map(c=>c.title.trim())});
   for (const chapter of draft.chapters) {
-    for (const p of chapter.pages) {
+    for (let idx = 0; idx < chapter.pages.length; idx++) {
+      const p = chapter.pages[idx];
+      const nextPage = chapter.pages[idx + 1];
       const figure=figuresById.get(p.figureId);
       let points=p.points,observedPointIndex;
       if (p.role==='direction') {
@@ -537,27 +608,31 @@ function buildManuscriptPlan(draft, materials) {
           observedPointIndex=points.length;
           points.push(observedQuote(figure,p.visibleQuotes[0]));
         }
-      } else if (p.role==='compare') {
+      } else if (p.role==='compare' && p.visibleQuotes?.length) {
         points=p.visibleQuotes.map((quote,i)=>{
           const seen=quote?observedQuote(figures[i],quote):'';
           return points[i] ? seen.replace(/[。；;]$/u,'')+'。'+compareSuggestion(points[i],figures[i].id) : seen;
         });
       }
-      const shown=p.role==='compare'?figures:figure?[figure]:[];
+      const shown=p.role==='compare'?figures : p.role==='peers' ? peerImages.filter(img=>img.findingIndices?.some(index=>p.sourceIndices.includes(index))).slice(0,3) : figure?[figure]:[];
       const composition=figure?.observation?.composition ?? '';
       const combinedBoard=kvAndTvc && p.role==='work' && /主视觉|主画面|KV/iu.test(composition) && /分镜/u.test(composition);
       const needsKv=combinedBoard && !/\[待补充:[^\]]*(?:独立|单独)[^\]]*KV/iu.test(p.imageNote);
-      const imageNote=[p.role==='direction'?'原图与文案左右分屏':p.imageNote,
+      const imageNote=[p.role==='direction'||p.role==='breakdown'?'原图与文案左右分屏':p.imageNote,
         needsKv?'[待补充: 独立 KV 投放原图]':''].filter(nonempty).join(' ｜ ');
       const sources=evidenceRoles.has(p.role)?[...new Set(p.sourceIndices)].map(index=>{
         const {source,url,conclusion,evidence,sampleScope}=research.findings[index];
         return {source,url,conclusion,evidence,sampleScope};
       }):[];
       const title=p.role==='strategy' && approvedCore ? approvedCore :
-        p.role==='direction' ? (copyByDirection.get(figure.direction)?.main || figure.direction) : p.role==='compare' ? '并排看差异与适用条件' : p.title;
+        p.role==='direction' ? (copyByDirection.get(figure.direction)?.main || figure.direction) : p.role==='compare' && !points.length ? '并排看差异与适用条件' : p.title;
       add({...p,title,
         chapter:chapter.title.trim(),points,imageNote,figures:shown,notes:p.internalNote,sources,observedPointIndex});
-      if (p.role==='work' && figure && !attachedDirections.has(figure.direction)) {
+      const proposal=bindSuggestion(pages.at(-1),p);
+      if(proposal)pages.at(-1).proposal=proposal;
+      const attachAfterHere = figure && !attachedDirections.has(figure.direction) &&
+        ((p.role === 'breakdown') || (p.role === 'work' && nextPage?.role !== 'breakdown'));
+      if (attachAfterHere) {
         const dirDerivs=derivatives.filter(d=>d.direction===figure.direction);
         if (dirDerivs.length) {
           attachedDirections.add(figure.direction);
@@ -580,6 +655,7 @@ function buildManuscriptPlan(draft, materials) {
   return {version:3,project,brief,strategy,researchSha256:sha(JSON.stringify(research)),
     copy:copy.directions.filter(d=>d.displayed),adoption,figures,
     ...(derivatives.length ? { derivatives } : {}),
+    ...(peerImages.length ? { peerImages } : {}),
     pages};
 }
 
@@ -589,10 +665,15 @@ export function attachDerivativesToPlan(plan, derivatives = []) {
   const copyByDirection = new Map((plan.copy ?? []).map(d => [d.name, d]));
   const attached = new Set();
   const nextPages = [];
-  for (const page of plan.pages) {
+  for (let i = 0; i < plan.pages.length; i++) {
+    const page = plan.pages[i];
     if (page.role === 'application') continue;
     nextPages.push({ ...page });
-    if (page.role === 'work' && page.figures?.length === 1) {
+    const nextPage = plan.pages[i + 1];
+    const isLastOfDirection =
+      (page.role === 'breakdown' && page.figures?.length === 1) ||
+      (page.role === 'work' && page.figures?.length === 1 && nextPage?.role !== 'breakdown');
+    if (isLastOfDirection) {
       const fig = figuresById.get(page.figures[0]);
       if (fig && !attached.has(fig.direction)) {
         const dirDerivs = derivatives.filter(d => d.direction === fig.direction);
@@ -621,7 +702,7 @@ export function attachDerivativesToPlan(plan, derivatives = []) {
 
 export function manuscriptText(plan) {
   const number=n=>String(n).padStart(2,'0');
-  const byId=new Map([...plan.figures,...(plan.derivatives ?? [])].map(f=>[f.id,f]));
+  const byId=new Map([...plan.figures,...(plan.derivatives ?? []),...(plan.peerImages ?? [])].map(f=>[f.id,f]));
   const lines=['# '+plan.project.title+'｜逐页稿'];
   let chapter='',chapterNumber=0;
   for (const p of plan.pages) {
@@ -656,11 +737,15 @@ export async function readManuscriptPlan(project, dir) {
     plan.brief.original!==materials.brief.original || plan.brief.task.sha256!==materials.brief.task.sha256 ||
     plan.researchSha256!==sha(JSON.stringify(materials.research)) ||
     JSON.stringify(plan.strategy.map(s=>s.sha256))!==JSON.stringify(materials.strategy.map(s=>s.sha256)) ||
-    JSON.stringify(plan.copy)!==JSON.stringify(materials.copy.directions.filter(d=>d.displayed)) ||
+    JSON.stringify(plan.copy?.map(({mechanism,...direction})=>direction))!==JSON.stringify(materials.copy.directions.filter(d=>d.displayed)) ||
     JSON.stringify(plan.figures.map(f=>[f.id,f.name,f.sha256]))!==JSON.stringify(originals.map(f=>[f.id,f.name,f.sha256]))) {
     throw Error('逐页稿的简报、研究、策略、文案或采用原图已变，请重新编稿后排版');
   }
-  const ids=new Set([...plan.figures,...(plan.derivatives ?? [])].map(f=>f.id));
+  for (const ref of plan.peerImages ?? []) {
+    const current=materials.peerImages?.find(x=>x.name===ref.name && x.sha256===ref.sha256);
+    if (!current) throw Error('竞品图或本版研究引用已变化，请重新编稿');
+  }
+  const ids=new Set([...plan.figures,...(plan.derivatives ?? []),...(plan.peerImages ?? [])].map(f=>f.id));
   if (!Array.isArray(plan.pages) || !plan.pages.length || plan.pages.some((p,i)=>p.number!==i+1 || !nonempty(p.title) ||
     !Array.isArray(p.figures) || p.figures.some(id=>!ids.has(id)))) throw Error('逐页稿页序或原图绑定无效');
   return plan;

@@ -1,3 +1,4 @@
+import {hasReviewCopy} from './client-copy.mjs';
 import {selectedDecision} from './brand-memory.mjs';
 import {readDecision} from './decision-insight.mjs';
 import {slotsOf} from './whole-book.mjs';
@@ -61,6 +62,7 @@ export function validatePages(slides,plan){
   const echo=slides.at(-1)?.title===theme?.title && slides.at(-1)?.body!==theme?.body;
   assert(unique((echo?slides.slice(0,-1):slides).map(s=>s.title)),'请删掉重复的标题');
   for(const [i,page] of slides.entries()){
+    assert(![page.title,page.body,page.notes].some(hasReviewCopy),'第'+(i+1)+'页含内部质检提示，请保留事实限定并删去补证指令');
     assert([page.title,page.body,page.notes].every(clean)&&[...page.title].length<=20 && [...page.body].length<=52 &&
       !/内部编号|主推|备选|选稿|复核|评审|融合稿|稿号|原稿\s*\d|方案\s*[ABC]\b/u.test(page.title+page.body+page.notes),'第'+(i+1)+'页缺少正文、讲稿或含内部流程字样');
   }

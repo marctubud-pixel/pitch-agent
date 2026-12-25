@@ -1,5 +1,11 @@
 # 个人网页版与桌面运行入口
 
+## 同稿排版和三套提案
+
+service.mjs 校验同稿试排、选样和历史版本。layout.mjs 调用 direction-studies.mjs 生成代表页，page-direction.mjs 与 html-deck.mjs 共用同一份画面和分页决定。editorial.mjs、talk-editor.mjs、creative-director.mjs 处理精编与演讲，母稿随项目保留。manuscript.mjs 按研究出处绑定竞品图。client-copy.mjs 供逐页稿、导出与三案页稿检查使用。
+
+全自动三案继续由 art-direction.mjs 独立规划各本。十稿和脑暴沿用独立交付。普通 KV 延展、脑暴样机和摄影场景共用 shared/nightflight-scenes.mjs 的选择规则。
+
 ## 可选的十稿交付
 
 全自动文字 KV 的 kvSprint 由 service.mjs 持久化。full-proposal.mjs 在 visual 即交付原件和十稿建议，绕过整本流程。creative-exploration.mjs 复用 creative-team-ai 的逐次回执与试读，三组构思交叉归并后再出图。两路实图读取独立于作者意图，允许没有主推。KVSelection 只在视觉完成后显示。pick_kv 仅更新项目内的人工选择，禁止跨版本写入，不触发模型。

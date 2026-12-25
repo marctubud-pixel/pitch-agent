@@ -1146,3 +1146,54 @@ test('锁定方案校验原件、绑定操作和版本，切换前可以恢复�
   const restored=await svc.action({...action,opId:'choose-a',route:'A',expectedRevision:returned.revision});
   assert.equal(restored.data.project.focus.key,'A');
 });
+for (const draft of [true,false]) test('样张与整本分开提交，拒绝过期选择并保留前版 · '+(draft?'逐页稿':'已终审'),async t=>{
+  const uid='550e8400-e29b-41d4-a716-446655440000';
+  const plan={name:(draft?'逐页稿-':'终审逐页稿-')+uid+'.plan.json',stage:'layout',kind:'text',storageKey:'in.json'};
+  const old={name:'旧版.pptx',stage:'layout',kind:'pptx',storageKey:'old.pptx'};
+  const source='a'.repeat(64);
+  let incomplete=true;
+  const state=draft?{stage:'layout',layoutDraftOnly:true,artifacts:[plan]}:
+    {stage:'final',status:'done',artifacts:[plan,old],finalReview:{outcome:'ready',acceptedAt:'before'}};
+  const service=await legacyService(t,state,async({studyOnly,style,studySource,dir})=>{
+    if (studyOnly) {
+      const name='视觉方向样张-'+uid+'.json';
+      await writeFile(join(dir,name),JSON.stringify({source,total:2}));
+      return {artifacts:[{kind:'text',name}],source,total:2};
+    }
+    assert.equal(studySource,source);
+    assert.equal(style,'moon');
+    const artifacts=[{kind:'pptx',name:'提案-'+uid+'.pptx'}];
+    for(let i=1;i<=(incomplete?1:2);i++) artifacts.push({name:i+'.jpg',kind:'image',renderPage:i});
+    for(const a of artifacts)await writeFile(join(dir,a.name),a.name);
+    return {pages:2,artifacts};
+  });
+  await writeFile(join(service.root,'example','files','in.json'),'{}');
+  if(!draft)await writeFile(join(service.root,'example','files','old.pptx'),'original');
+  const action=async(kind,text,expectedRevision)=>(await service.action({kind,text,expectedRevision})).status;
+  assert.equal(await action('choose_direction','moon/'+source,1),409);
+  assert.equal(await action('study_directions','',1),200);
+  let p=await service.settled();
+  assert.equal(p.directionStudy.source,source);
+  assert.equal(p.versions.length,0);
+  assert.equal(p.finalReview?.acceptedAt,draft?undefined:'before');
+  assert.equal(await action('choose_direction','moon/'+source,1),409);
+  assert.equal(await action('choose_direction','film/'+'f'.repeat(64),p.revision),409);
+  assert.equal(await action('choose_direction','moon/'+source,p.revision),200);
+  p=await service.settled();
+  assert.match(p.error,/不完整/);
+  assert.equal(p.versions.length,0);
+  assert.equal(p.finalReview?.acceptedAt,draft?undefined:'before');
+  assert.equal(p.status,draft?'waiting':'done');
+  incomplete=false;
+  assert.equal(await action('choose_direction','moon/'+source,p.revision),200);
+  p=await service.settled();
+  assert.equal(p.error,null);
+  assert.equal(p.deckStyle,'moon');
+  assert.equal(p.stage,'layout');
+  assert.equal(p.awaitingLayoutReview,true);
+  assert.equal(p.finalReview,undefined);
+  assert.equal(p.directionStudy.source,source);
+  assert.equal(p.artifacts.filter(a=>a.renderPage).length,2);
+  assert.equal(p.versions.length,draft?0:1);
+  if(!draft)assert.equal(p.versions[0].finalReview.acceptedAt,'before');
+});

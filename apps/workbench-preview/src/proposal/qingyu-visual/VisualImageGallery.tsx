@@ -22,21 +22,17 @@ export interface GalleryDirection {
   mockups?: readonly GalleryImage[];
 }
 
-function matchDerivative(list: readonly GalleryImage[], activeMain: GalleryImage | undefined, mainIndex: number): GalleryImage | undefined {
-  if (!list.length) return undefined;
-  if (activeMain?.sha256) {
-    const byHash = list.find((img) => img.sourceSha256 === activeMain.sha256);
-    if (byHash) return byHash;
+function matchDerivatives(list: readonly GalleryImage[], mains: readonly GalleryImage[], index: number) {
+  const active = mains[index] ?? mains[0];
+  if (list.some(item => item.candidate != null || item.sourceSha256)) {
+    // A reused candidate number cannot override an explicit mismatch between original images.
+    return list.filter(item => item.sourceSha256 && active?.sha256
+      ? item.sourceSha256 === active.sha256
+      : item.candidate != null && item.candidate === active?.candidate);
   }
-  if (activeMain?.candidate != null) {
-    const byCandidate = list.find((img) => img.candidate === activeMain.candidate);
-    if (byCandidate) return byCandidate;
-  }
-  const hasExplicitMapping = list.some((img) => img.candidate != null || Boolean(img.sourceSha256));
-  if (!hasExplicitMapping && list.length > 1 && list[mainIndex]) {
-    return list[mainIndex];
-  }
-  return list[0];
+  // Old files did not label the relationship. Only single-main sets can page through all images.
+  if (mains.length <= 1) return list;
+  return list.slice(index, index + 1);
 }
 
 function Picture({ image, loaded }: { image: GalleryImage; loaded?: (image: HTMLImageElement) => void }) {
@@ -58,6 +54,11 @@ function Artwork({ images, label, zoom, loaded, rowRatio, fixedFrame = false, sh
   const image = images[index] ?? images[0];
   const displayRatio = fixedFrame ? undefined : (rowRatio || (images.length > 1 ? ratio : undefined));
   if (!image) return <figure><figcaption className="vg-missing">{label}待补</figcaption></figure>;
+  const pager = images.length > 1 && <span className="vg-pager">
+    <button type="button" aria-label={label + '上一张'} onClick={() => setIndex((index + images.length - 1) % images.length)}>←</button>
+    <span aria-live="polite">{index + 1} / {images.length}</span>
+    <button type="button" aria-label={label + '下一张'} onClick={() => setIndex((index + 1) % images.length)}>→</button>
+  </span>;
   return <figure>
     <button type="button" className="vg-zoom" style={displayRatio ? { aspectRatio: displayRatio } : undefined} aria-label={'放大' + image.title} aria-haspopup="dialog" onClick={() => zoom(image)}>
       <Picture key={image.src} image={image} loaded={element => {
@@ -65,13 +66,7 @@ function Artwork({ images, label, zoom, loaded, rowRatio, fixedFrame = false, sh
         loaded?.(element, index);
       }} />
     </button>
-    {showCaption && <figcaption>{images.length > 1 ? label + ' · ' + image.title : label}
-      {images.length > 1 && <span className="vg-pager">
-        <button type="button" aria-label={label + '上一张'} onClick={() => setIndex((index + images.length - 1) % images.length)}>←</button>
-        <span aria-live="polite">{index + 1} / {images.length}</span>
-        <button type="button" aria-label={label + '下一张'} onClick={() => setIndex((index + 1) % images.length)}>→</button>
-      </span>}
-    </figcaption>}
+    {showCaption ? <figcaption>{images.length > 1 ? label + ' · ' + image.title : label}{pager}</figcaption> : pager}
   </figure>;
 }
 
@@ -88,19 +83,20 @@ function CurrentArtwork({ direction, directions, letter, onDirectionChange, zoom
   const activeMain = direction.mains[mainIndex] ?? direction.mains[0];
   const allExtensions = direction.extensions ?? [];
   const allMockups = direction.mockups?.length ? direction.mockups : direction.mockup ? [direction.mockup] : [];
-  const syncedExtension = matchDerivative(allExtensions, activeMain, mainIndex);
-  const syncedMockup = matchDerivative(allMockups, activeMain, mainIndex);
+  const extensionImages = matchDerivatives(allExtensions, direction.mains, mainIndex);
+  const syncedExtension = extensionImages[0];
+  const mockupImages = matchDerivatives(allMockups, direction.mains, mainIndex);
+  const syncedMockup = mockupImages[0];
 
   const portrait = direction.format ? direction.format === 'portrait' : measuredPortrait;
   const extensionLabel = syncedExtension?.label ?? direction.extensionLabel ?? '延展图';
   const mockupLabel = syncedMockup?.label ?? direction.mockupLabel ?? '样机';
-  const hasExtensions = Boolean(syncedExtension || allExtensions.length);
+  const hasExtensions = extensionImages.length > 0;
   const showExtension = hasExtensions || !hideEmptySlots;
   const sideBySideNoSketch = !direction.sketch && showExtension;
   const inlineExtension = showExtension && (portrait || !direction.sketch);
   const useUniformFrame = sideBySideNoSketch;
 
-  const extensionImages = syncedExtension ? [syncedExtension] : allExtensions;
   const extension = showExtension ? (
     <Artwork
       key={syncedExtension?.src ?? 'ext-empty'}
@@ -185,7 +181,7 @@ function CurrentArtwork({ direction, directions, letter, onDirectionChange, zoom
           {mockupLabel} <span className="vg-letter">方向 {letter}{activeMain?.candidate ? ` · 第 ${activeMain.candidate} 稿` : ''}</span>
         </h3>
         {syncedMockup ? (
-          <Artwork key={syncedMockup.src} showCaption={false} label={mockupLabel} images={[syncedMockup]} zoom={zoom} />
+          <Artwork key={syncedMockup.src} showCaption={false} label={mockupLabel} images={mockupImages} zoom={zoom} />
         ) : (
           <p className="vg-missing">样机待交回</p>
         )}

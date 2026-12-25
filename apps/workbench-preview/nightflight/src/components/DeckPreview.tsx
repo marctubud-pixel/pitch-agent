@@ -5,7 +5,7 @@ import { safeURL, type Artifact } from '../live';
 
 import { OutlineReading } from './OutlineReading';
 
-type PreviewPage = Page & { previewData?: string };
+type PreviewPage = Page & { previewData?: string; editorial?: {sourceNumber:number;part:number;total:number;task?:string;reason?:string;lineage?:{copy:string;image:string;layout:string}} };
 
 function SlideFrame({ page }: { page: PreviewPage }) {
   if (page.previewData) {
@@ -113,6 +113,17 @@ export function DeckPreview({ file, open, foldIndex = false, outline }: {
           {thumbnails}
         </details>
       ) : thumbnails}
+      {pages[index].editorial && pages[index].notes && <details className="ds-notes">
+        <summary>演讲备注　·　原稿第 {pages[index].editorial?.sourceNumber} 页</summary>
+        {pages[index].editorial?.lineage ? <p className="ds-judgement">
+          <strong>文案</strong>{pages[index].editorial?.lineage?.copy}<br/>
+          <strong>画面</strong>{pages[index].editorial?.lineage?.image}<br/>
+          <strong>版式</strong>{pages[index].editorial?.lineage?.layout}
+        </p> : pages[index].editorial?.reason && <p className="ds-judgement">
+          <strong>{pages[index].editorial?.task}</strong>{pages[index].editorial?.reason}
+        </p>}
+        <p>{pages[index].notes}</p>
+      </details>}
       {outline && <OutlineReading key={outline.url} file={outline} pageCount={pages.length} go={jump} />}
     </div>
   );

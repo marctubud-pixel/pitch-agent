@@ -519,17 +519,21 @@ test('writeManuscript in auto mode normalizes prefix/count nitpicks and preserve
               { role: 'brief', title: '需求回顾', points: ['330ml透明瓶'], imageNote: '', internalNote: '', figureId: '', sourceIndices: [], visibleQuotes: [] },
               { role: 'trend', title: '行业趋势', points: ['白酒大类稳定'], imageNote: '', internalNote: '', figureId: '', sourceIndices: [0], visibleQuotes: [] },
               { role: 'peers', title: '竞品观察', points: ['竞品多用瓷瓶'], imageNote: '', internalNote: '', figureId: '', sourceIndices: [1], visibleQuotes: [] },
+              { role: 'insight', title: '让度数回到日常晚饭', points: ['在晚饭场景看清透明瓶的度数'], imageNote: '', internalNote: '', figureId: '', sourceIndices: [], visibleQuotes: [] },
             ],
           },
           {
             title: '策略与方案',
             pages: [
               { role: 'strategy', title: '把28度白酒放回晚餐桌。', points: ['多余的要点应自动清空'], imageNote: '', internalNote: '', figureId: '', sourceIndices: [], visibleQuotes: [] },
+              { role: 'overview', title: '产品和生活两种切入', points: ['透明瓶与晚饭场景'], imageNote: '', internalNote: '', figureId: '', sourceIndices: [], visibleQuotes: [] },
               // Direction A: point does NOT start with 拟/可试, quote has count "两只" -> must auto-normalize instead of crashing!
               { role: 'direction', title: '透明物证', points: ['用透光瓶身建立第一信任'], imageNote: '不该有值', internalNote: '', figureId: 'A1', sourceIndices: [], visibleQuotes: ['桌上有两只玻璃杯'] },
               { role: 'work', title: '透明物证成品', points: ['不应有要点'], imageNote: '', internalNote: '', figureId: 'A1', sourceIndices: [], visibleQuotes: [] },
+              { role: 'breakdown', title: '瓶身质感', points: ['瓶身布满水珠显示冷藏状态'], imageNote: '', internalNote: '', figureId: 'A1', sourceIndices: [], visibleQuotes: [] },
               { role: 'direction', title: '把酒局换回晚饭', points: ['对比应酬与晚饭'], imageNote: '', internalNote: '', figureId: 'B1', sourceIndices: [], visibleQuotes: ['左侧三只手举杯敬酒'] },
               { role: 'work', title: '把酒局换回晚饭成品', points: [], imageNote: '', internalNote: '', figureId: 'B1', sourceIndices: [], visibleQuotes: [] },
+              { role: 'breakdown', title: '晚餐对比', points: ['瓶身居中分隔左右冷暖场景'], imageNote: '', internalNote: '', figureId: 'B1', sourceIndices: [], visibleQuotes: [] },
             ],
           },
           {
