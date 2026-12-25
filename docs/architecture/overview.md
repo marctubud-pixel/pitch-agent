@@ -1,10 +1,152 @@
 # 个人网页版与桌面运行入口
 
+## 可选的十稿交付
+
+全自动文字 KV 的 kvSprint 由 service.mjs 持久化。full-proposal.mjs 在 visual 即交付原件和十稿建议，绕过整本流程。creative-exploration.mjs 复用 creative-team-ai 的逐次回执与试读，三组构思交叉归并后再出图。两路实图读取独立于作者意图，允许没有主推。KVSelection 只在视觉完成后显示。pick_kv 仅更新项目内的人工选择，禁止跨版本写入，不触发模型。
+
+## 三案的画面细节和独立读法
+
+route-strategy.mjs 在新完整提案的三案中写入 visualIdea。策略交接、copy-review 与 full-proposal 复算第二次策略输出所附的 routesHash，并按原稿顺序校验。creative-read.mjs 先批量试读不含意图的十条画面描述，再将原始回答与原定方向核对，只对问题稿修订和重新试读。明确读到原意和由痕迹联想到一段经历分开记录，间接联想需要同编号首读原话。creative-team-ai.mjs 使用最终选中的画稿描述，按图编号保存盲读和取舍。实图的品牌和消费者首读不能接收三案解释。总监保留选稿权，融合复核区分偏好与表达损失。full-proposal 将 frameReview 写入原有创意选稿记录。旧记录不新增义务，独立脑暴仍走原通道。
+
+## 长期品牌表达的比较
+
+decision-insight 在本轮自动策略完成第四版判断、已有可试提案后才调用 brand-memory.mjs。提议一条有实物依据、跨三个时刻能辨认的线索，固定原稿中有价值的细节。两次独立阅读只交换画面描述，不看服务、解释或生成身份。readMemory 用前十次判断、输入输出、画面次序和两次答卷复算决策。原始提案保留在研究记录中。selectedDecision 给一页策略和 projectEvidence 当前采用的画面及验证方法，不把后续场景或待批准服务作为已确认执行。投票不代表消费者品牌回想或实付结果。未采用的挑战稿只供复核。
+
+## 产品相近时的创意和服务
+
+全自动整案在策略入口使用 decision-insight.mjs 的 strategyDecision。研究仍交第三版。brand-design.mjs 独立还原品类、提出构思、修订执行、选择新旧方案并简化现场体验，将五次结果与原始五份调用绑定。readDecision 先核旧记录，再核 design 及由取舍决定的品牌角色。strategy-one-pager 在精简与渲染时分别固定 offer 的品类购买理由和品牌邀请。体验与对照只用 offer，review.practice 作为后台演示核对。三条路线、整案交接和讲稿保留提案边界。新记录随策略一次提交，服务没有自动开通权限。
+
+## 同类品牌的选择
+
+全自动完整提案在 research-digest 和没有研究判断的 strategy 入口共用 assessDecision。decision-insight 的第一、二版读取保留。第三版通过 brand-choice.mjs 独立挑战原假设，再按可核实的同类和本品依据给出有条件的选择理由。readDecision 核对引文、直接对手、原始研究和前后三次加两次调用记录，返回含挑战和裁定的消费判断。一页策略与三路策略据此处理购买假说和品牌动作。full-proposal 先取复核后的首页洞察，full-layout 继承裁定。研究和策略详情按当前版本展现。
+
+## 研究到策略的交接
+
+本机无附件完整提案在 route-research.mjs 核原文后另判资料类型、时机与选择范围。每轮复核后只交可用来源，拒绝理由留在 searchScope，资料不够时沿用 service.mjs 的定向补查。decision-insight.mjs 保留历史记录，完整新案在第三次判断中增加商业机会、客户目标原句、三个维度的取舍、品牌替换和可比较行为。strategy-one-pager.mjs 核对同版引用后写入首页和依据。route-strategy.mjs 让三个方向共用结果指标，保留各自的诊断动作。service.mjs 和 full-proposal.mjs 分别在保存和使用前校验。TextStageOutput 和 ProposalDesk 显示同版判断与测量口径。原件、样本内容和运行副本不进入源码。
+
+## 复验后仍有建议的提案
+
+finish-edits.mjs 将当前独立审读转换为精修目标并核对资料页上引文与已存来源。full-review.mjs 在第二轮按余项决定各册下一步，full-refine.mjs 只对有任务的册执行第三轮。service.mjs 的 refine_full 对尚未选案的历史第二轮成稿校验版本及验收记录，保护原件和历史记录后再进入同一处理流程。
+
+## 内页摄影的限流恢复
+
+codex-runner.mjs 在原生图片缺失时核对同次 CLI 会话的最终消息。full-photos.mjs 对内页摄影、补拍及活动示意共用任务内队列，复用已完成镜头。仅在同次请求明确限流且未出图时等待，限定次数并遵守任务取消信号。既有桌面 API 独立运行。
+
+## 终审建议的执行
+
+full-contract.mjs 按当前分镜、页码、任务等级和保留意见分配可重拍的内页。full-review.mjs 与 full-refine.mjs 只对仍有任务的版本补拍或精修，沿用原来的整册复验。finish-edits.mjs 解析逐字断行的依据。review-tasks.mjs 从当前版原审读生成任务并核对新照片。focused-revision.mjs 在选定稿剩余次数内执行。focus-contract.mjs 对照原验收记录、原生换行、补拍前后文件和新的验图结果。保留既有签收与回退路径。
+
+## 选定稿试验复核
+
+study-repair.mjs 只接收原稿有据可查的试验推论与关联统计问题。focused-revision.mjs 在授权范围内编辑、补齐原分镜缺图，按实页采集策略复核结果。full-review.mjs 对照原审读记录与独立复核，保留新发现。focus-contract.mjs 在交付及签收时再核对原审读、实际成稿、试验口径与图像凭据。
+
+## 相邻镜头补拍
+
+storyboard.mjs 让摄影导演对照退回照片，决定机位、先拍的关键动作和相邻参照。full-photos.mjs 用本案主图和选定的同段实图生成摄影，以机位、原图、参照摘要和页码区分缓存。先拍的镜头替换后可以作为其余补拍的依据。整组按实际放映次序执行原有盲读和看图验收。
+
+## 消费者为何改变选择
+
+finish-edits.mjs 按审读原文定位可调整的文字和断行，creative-team-deck.mjs 以实际字体宽度决定能否采用断行。三案的 full-refine 与 full-review、单案的 focused-revision 与 focus-contract 分别记录修改和实页校验。单案一旦未通过重新审读即保留已通过的版本。ProposalDesk 与 SelectedBook 仅读取当前稿中有效的调整。独立配置 polish 使用 EditorialPolish。
+
+screen-insight.mjs 管理正文独立阅读，full-layout.mjs 负责三册的洞察和策略页。focused-revision.mjs 管理同一意见中的导出和限次返修，focus-contract.mjs 校验授权、正文引文及审读轮次。终审沿用 full-review.mjs，不把逐条结果当作整本放行。桌面配置 comparison 读取 ScreenContrast，试验配置 screen 读取 ScreenProof，两者均不迁移 locked 的历史项目。
+
+## 单案返修
+
+service.mjs 在项目原版之上记录 focus，负责项目排他、版本恢复和发布。focus-contract.mjs 校验字段边界、原件身份与交付凭据。focused-revision.mjs 将意见解析、编辑、实际排版、原生回读和复核串联，full-review.mjs 可按选定 key 复验整本。SelectedBook.tsx 消费当前选定稿，不覆盖 creativeTeam.routes。
+
+## 研究与策略共享消费判断
+
+由 route-research.mjs 搜集不同对象的材料。research-digest.mjs 保留原摘要，decision-insight.mjs 以带编号的资料和原简报提炼、复核并限定判断范围。service.mjs 在接收摘要及策略时校验。缺少旧记录时由 codex-runner.mjs 在策略入口按材料补做。strategy-one-pager.mjs 向三案交接，full-proposal.mjs 与 full-layout.mjs 供选稿、视觉和逐页稿使用。详情通过 TextStageOutput.tsx 回看实际发现。
+
+## 保留必改的摄影处理
+
+`full-contract.mjs` 合并未执行的可更换摄影意见，与 `full-refine.mjs` 和 `storyboard.mjs` 使用相同的镜头和复验身份。旧决定不改写。
+
+## 七阶段的镜头规划与复验
+
+夜航全自动三案在视觉开发中由 `storyboard.mjs` 读取采用图，保存调度、分镜、前段盲读与整组实图检查。镜头重新生成后须重新读图。排版核对本案图序和摘要，由最终页的三岗及总监再审。终审按 `full-contract.mjs` 计算每册状态，`full-refine.mjs` 只修可处理的册，未变更的册有独立的原始票据与文件。合作方式与工作区均调用已有的独立脑暴页面。
+
+## 开场实页
+
+- book-director 将仅含前段实页的独立观感交给总监。whole-book 验证其原图顺序和回执。full-photos 将铺垫的保密要求传入重拍，creative-team-deck 在封面优先使用核准的替代摄影。
+
+## 三案导演编排
+
+- full-layout 在逐案读取前确定调度。book-plan 校验开场、揭晓和高潮，whole-book 在精修时保持放映顺序，full-review 逐页复查原生图片。book-director 先盲读原文和实页，再另行核票。editorial-policy 只解除两次都有反证的可修争议，full-contract 回放未结意见、复核原票和版本。旧稿保留原验证路径。
+
+## 文字返修
+
+- full-refine.mjs 将三岗可唯一定位的单字段文字必改与总监改稿共同交给编辑。文字检查失败时返回受影响字段与限定词差异，仍通过原有校验和整本复验。不以改其他字段抵消硬伤。
+
+## 终审的图像依据
+
+- book-plan.mjs 在原生 PPT 实际图片摘要和单案输入相符时标注来源，full-review.mjs 和 book-director.mjs 同时使用。full-refine.mjs 对已有补拍指令的纯配图问题保留原文，同页的文字问题独立修正。未更改上游暂停或验收条件。
+
+## 逐案读取编排依据
+
+- book-plan.mjs 记录展示位置、原策略身份及本案图像摘要。full-layout.mjs 先分案生成三份计划，再进入逐页写作和交叉精编。终审要求历次记录与同一份编排相符。
+
+## 精编后的整页恢复
+
+- 每次修改保留原生成回执。full-layout.mjs 先按内容位置选出完整页，再交给排版和复验。full-photos.mjs 按方案键和影像类别寻址，旧版仍可使用原素材名称。
+
+## 写作前的整本编排
+
+全自动 KV 在原版式阶段先由 book-plan.mjs 定义每案入选内容、节奏和摄影，full-layout.mjs 依序调用模型，逐页稿和交叉精编仅按保留内容写作。creative-team-deck.mjs 依据高潮编号调度主视觉、现场或活动的专门版面。editorial-policy.mjs 统一全册与各岗审读，full-contract.mjs 复核计划、历史和问题对应的内容。旧审读协议按原条件兼容。
+
+## 整本创意指导
+
+新三案用 `book-director.mjs` 在选稿后阅读三张采用图，并在终审时逐案读全册。 `whole-book.mjs` 定义内容位置、资料承接、设计参数与同版审核证据。`full-layout.mjs` 和 `creative-team-deck.mjs` 共同输出实际保留页， `full-refine.mjs` 委托 `full-photos.mjs` 定点补拍。 `full-contract.mjs` 对三本按各自的页序验证历史记录。桌面和放映共用内容定位规则，保留旧数据回读。以下固定美术规则适用于旧版。
+
+## 自动三案的美术与终审
+
+`art-direction.mjs` 从三个源策略选择摄影、标题字体和编排，`full-photos.mjs` 与 `creative-team-deck.mjs` 使用同一分配。终审每轮先核对原生文件，再按实际图片分批审读。服务把前一版连同意见存入版本记录，再调用 `full-refine.mjs` 做局部修订。`full-contract.mjs` 逐轮核对文件、预览、讲稿、回执覆盖与上游锁。旧版无协议号的结果保留原检查。
+
+## 提案席位与原始策略的对应
+
+纯文字全自动 KV 在本机 Codex 分支由 `route-research.mjs` 处理品类、人群和同类的检索与证据检查。其他入口保留原研究器。`route-strategy.mjs` 在原策略交接后创建三份可独立执行的判断，校验商业目标、顾虑、视觉 focalPoint 与 arrangement、行动、指标和研究来源。策略版本变化清除下游关联。新建数据先在调用缓存前校验完整性，旧版读取继续兼容。
+
+`creative-team-ai.mjs` 按策略分配十张原稿。总监在三组中各取一稿，重排后的 `commerce.id` 与 `copyId` 仍为原始编号。视觉与版式交接保留该映射。`full-layout.mjs`、`full-refine.mjs` 和 `full-review.mjs` 分别负责三本独立成稿、修订与复验。可共用产品事实与现场底图。跨本对照检查洞察、取舍、激活和验证，验收与恢复沿用已有并发和文件完整性检查。
+
+`ProposalDesk` 仅用于完整比稿。它复用旧七阶段详情和资料库，交付目录按最终的 A、B、C 读取。创意和终审细节保留在 `TeamSheet` 内。桌面 strategy 配置使用独立 bundle 标识和用户数据目录。
+
+## 七阶段全自动的三套完整比稿
+
+`StartScreen` 将本机合适的全自动 KV 标为 `fullProposal`。服务在同一项目上推进七个阶段。简报、研究、策略和文案进入原执行器，原文案校验支持本机 Codex 回执。视觉阶段经 `full-proposal.mjs` 串接 `creative-team-ai.mjs` 与 `full-photos.mjs`。进入版式时 `full-layout.mjs` 配对、交叉精编并渲染。终审使用 `full-review.mjs` 校验原件并调用 `final-review.mjs` 的同一分批三岗审读器。`full-contract.mjs` 校验三套文件引用。`full-refine.mjs` 按原件和首审记录执行一次受限精修，三本一并复验，通过现有版本保护机制保存原稿。UI 复用前四步详情，后续工作在同一阶段栏展开。`full-contract.mjs` 还核对首审和复验的逐页覆盖。三套验收复用版本校验及 `accept_final`，绑定本次终审记录摘要。旧的七页项目仍按旧结构读取。
+
+## 历史短版创意团队
+
+旧项目通过建项参数 `creativeTeam: true` 进入 `tools/nightflight/service.mjs` 的同一项目表、租约、取消信号、文件存储和只读历史。服务仅接受全自动、纯文字、无额外大纲的 KV。未启用或旧客户端不变。前端用 `CreativeTeam` 展示七阶段和选择依据，用 `TeamProposal` 切换同页、备注、放映与下载。切换仅改变当前观看方向。
+
+`creative-team.mjs` 调度模型与成册。`creative-team-ai.mjs` 复用现有图文模型桥与按请求缓存，按图片的内容和顺序关联投票、决策、融合、再审和讲稿。模型先后给出品牌与受众两个独立视角，总监直接看稿决策。并发上限为两项。`creative-team-deck.mjs` 一次测量中文行宽，以同一计划输出原生 PPTX、讲稿与浏览器预览。`creative-team-publication.mjs` 核验各页文字、讲稿、海报原件，生成三套提案与内部记录。服务逐步保存原稿与评审，三套文件齐备后一次写入关联。项目资料与模型原始回执不随代码分发。
+
 本分支试行单一比稿负责人。七个工作步骤、委托范围与历史稿兼容见[实验运行合同](../specs/nightflight-runtime.md)。
 
 个人网页版按「HTTPS → 登录网关 → 回环工作台」访问个人项目与资料库。网关处理同源登录会话及模型设置，工作台按用途调用服务端模型桥。文字使用 DeepSeek，带图理解和生图使用 OpenAI。桌面版使用同一工作台及模型协议，由原生菜单和 macOS 钥匙串管理设置。运行数据、模型密钥及导出的历史项目快照由所有者单独保管。部署和迁移见[个人工作台](../../deploy/onepitch/README.md)。
 
 # 夜航本机入口
+
+### 创意总监试用
+
+轮次启动时，只有明确开启创意总监才能传入 `directorVersion`（`2.3`、`2.4` 或 `2.5`）。未传的旧客户端用 2.3，当前页面开启后预选 2.4。重试从轮次读取版本，已有选票不重算。2.4 在同一次简报复核中增加 `ballots[].proposal`，由 `memory`、`demo` 和 `reason` 组成。两个编号均可为空，均为空时为弃选。汇总 `review.proposal` 按两项职责和作品编号完全一致的整套选票计数。至少两票且票数最高才进入 `options`，同票并列。若任何评审报告并列首选中含有明确的简报硬伤，`blockedIds` 标注争议，整项暂缓。原三项汇总独立计算。
+
+2.5 在四次首读之后，四次原稿复核之前，独立询问四次创意潜力，仅传本岗首读与原图、任务信息。新增 `review.potential`，其中 `ballots` 记录每岗 `lead`、`reason` 和十个 `works`。每张动作只能是 keep 保留、revise 改执行、demo 仅演示、drop 放弃。前两类合计至多三个，`lead` 可为空或取自前两类。首选 `verdict` 至少两票并保留最高平票。保留集 `shortlist` 先计首选，再按保留票从高到低装入至少两票的完整同票组，遇到超过三张的组即停。`blockedIds` 合并原稿审查发现的全部硬伤。方向建议不会改变原稿主推、组合、勾选或交付。
+
+独立脑暴沿用同一会话与轮次表。`start` 仅在带布尔值 `director:true` 时启用。轮次保留原输入和可选的 `director`，其中记录规则版本、阶段、筛选依据和评审结果。旧轮次无需迁移。桌面体验包的 director 配置单独存放用户数据和模型设置，不改个人站的访问范围。
+
+- `tools/nightflight/brainstorm-engine.mjs` 沿用原图预处理、模型接口和选图校验。`brainstorm-director.mjs` 组织两次调用，记录十四案构思和取舍，只让合规的十案进入原有串行生图。自由发散不读历史母图。
+- `brainstorm.mjs` 在原图齐全后按摘要核验本轮快照。`brainstorm-jury.mjs` 为每个角色打乱图片顺序并重新编号，先收齐第一印象再各自对照简报，恢复原编号后分别汇总三项选择。成功的策划与评审保留可用的请求标识、模型和输入摘要。现场材料与模型原始报文不进 Git。
+- 等待评审时轮次运行中。停止、失败或重启均保留完成的图。十张齐全时轮次完成，评审状态另存。`review` 只对未完成评审的总监轮次重试。前端 `BrainstormDirector.tsx` 负责手动揭晓与证据查看，不改选图、不创建提案。
+
+### 摄影样机
+
+PhotoStudio 可独立导入原稿，或接收交付面板的源文件。内置无品牌底图随应用离线分发。包装场景在手提自立袋（`carry`）基础上新增手持饮料瓶（`use`）和桌面礼盒（`gift`）。
+
+单独确认生成底图后，浏览器向 POST `/api/brainstorm/photo-scene` 发送 `target`、`scene`、`confirm` 与可选的 `description`。仅包装可另选 `form`（`pouch`、`bottle`、`box`）。服务和引擎均校验组合，省略时沿用旧版场景默认值。引擎分别组合环境、载体和持握要求，空附件请求只生成空白底图。作业临时目录在完成后清理。
+
+浏览器识别候选四角，校正后使用逆透视采样、透明度和可选光照合成。瓶身按平面标签或瓶身照片处理曲面，礼盒按正、右、顶三面分别取样。前景蒙版叠加预设遮挡和手绘修正，从未修改的底图还原前景。原稿、各面文件和画笔操作都留在本机。
+
+交付记录源文件与底图摘要、四角及参数，另记包装形态、各面来源摘要与角点、遮挡计数，并验证预览与 ZIP 内的摄影稿字节。打包函数同时返回 ZIP 和实际写入的摄影稿引用。交付面板在点击下载时按稿件记录，关闭时检查全部已附稿，包括暂时隐藏的稿件。同一场景换稿后使用新的引用。下载记录只在当前面板中有效。无数据库迁移，不改变后台自动提案的图片调用路径。
 
 ### 场景选择
 

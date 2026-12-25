@@ -320,3 +320,18 @@ test('reasoning effort validates before starting an invocation and is retained o
   assert.equal(error.receipt.requestedReasoningEffort, 'medium');
   assert.equal(JSON.parse(await readFile(error.receipt.paths.receipt, 'utf8')).requestedReasoningEffort, 'medium');
 });
+
+test('usage exhaustion is detected only on a failed provider turn and does not disclose the event text',async t=>{
+  const message='You’ve hit your usage limit. Upgrade to Pro or try again later.';
+  const normal=JSON.stringify({type:'item.completed',item:{type:'agent_message',text:message}});
+  assert.equal(parseCodexEvents(normal).usageLimit,undefined);
+  assert.equal(parseCodexEvents(JSON.stringify({type:'turn.failed',error:{message:'timeout'}})).usageLimit,undefined);
+  const stdout=JSON.stringify({type:'turn.failed',error:{message}});
+  const provider=await fixture(t,{spawn:fakeSpawn({stdout,exitCode:1,output:null})});
+  await assert.rejects(provider.execute({runId:'usage-test',prompt:'x'}),error=>{
+    assert.equal(error.receipt.usageLimit,true);
+    assert.equal(error.receipt.rateLimit,undefined);
+    assert.equal(JSON.stringify(error.receipt).includes(message),false);
+    return true;
+  });
+});

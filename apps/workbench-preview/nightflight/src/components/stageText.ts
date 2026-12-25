@@ -153,6 +153,17 @@ export function deriveBotStatus(p: Project, primaryEvents: ExecutionEvent[]): Bo
 
   // Running state — derive lively 2-line status matching the prototype's Bot card
   const latest = primaryEvents.at(-1)?.text || '';
+  if (p.fullProposal) {
+    if (p.stage==='visual') {
+      const count=latest.match(/完成原稿 ([0-9]+\/10)/u)?.[1];
+      if (count) return {state:'working', label:'绘制原稿', detail:count};
+      if (/融合|复核/u.test(latest)) return {state:'working', label:'创意融合', detail:'对照原稿'};
+      if (/选稿|提名|评审/u.test(latest)) return {state:'working', label:'选主视觉', detail:'每个策略选一张'};
+      return {state:'working', label:'做主视觉', detail:'三条策略，十张原稿'};
+    }
+    if (p.stage==='copy') return {state:'working', label:'推敲文案', detail:'每个策略一句主张'};
+    if (p.stage==='strategy') return {state:'working', label:'推导策略', detail:'比较三种购买理由'};
+  }
   switch (p.stage) {
     case 'brief':
       return { state: 'working', label: '读取需求', detail: '看你写了什么，整理任务卡' };

@@ -64,3 +64,29 @@
   .home-modes > div, .home-modes > div + div { padding: 22px 0 24px; }
   .home-modes > div + div { border-left: 0; border-top: var(--rule); }
 }
+
+.work-home .hero { min-height:clamp(390px, calc(100dvh - 205px),740px) }
+.work-home .hero-copy { padding-block:54px }
+.work-home .hero h1 { font-size:clamp(34px,4.1vw,56px) }
+.work-home .hero-cta { margin-top:28px }
+.work-home .hero-link { color:white; font:15px var(--sans); padding:10px 0 }
+.recent-work { display:flex; align-items:center; gap:12px; padding:12px 0;
+  margin-top:20px; border-block-start:1px solid #ffffff50; color:white; max-width:min(50%,460px); font-size:15px }
+.recent-work strong { font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.recent-work span,.recent-work .ico { flex:none }
+.recent-work span { font-size:13px; color:var(--term-fg) }
+.recent-work:hover strong { text-decoration:underline; text-underline-offset:4px }
+.work-home button:focus-visible { outline:2px solid #fff; outline-offset:4px }
+.work-guide { max-width:1280px; margin:auto; padding:0 var(--gr) 20px var(--gl); }
+.work-guide summary { cursor:pointer; padding:20px 0; width:fit-content; font:600 16px var(--serif) }
+.work-guide dl { max-width:820px }
+.work-guide dl div { display:grid; grid-template-columns:120px 1fr; padding:14px 0; gap:5px 18px; border-top:1px solid var(--line-soft); font-size:15px; line-height:1.7 }
+.work-guide dt { font-weight:600 }
+.work-guide dd { margin:0 }
+@media(max-width:720px) {
+  .work-home .hero { min-height:0 }
+  .work-home .hero-copy { padding-block:44px 126px }
+  .work-home .hero h1 { font-size:clamp(25px,7.8vw,34px) }
+  .work-home .recent-work { max-width:100%; font-size:14px }
+  .work-guide dl div {grid-template-columns:1fr}
+}

@@ -51,7 +51,40 @@ const TICKS = [
   { icon: 'library' as const, title: '旧稿和参考随手带上', text: '从比稿资料库里挑过往提案，或在提交需求时附上文件，告诉它要参考什么。' },
 ];
 
-export function Home({ hasProject, onStart, onNew }: { hasProject: boolean; onStart: () => void; onNew: () => void }) {
+export function Home({ hasProject, onStart, onNew, local, latest, onLibrary }: { latest?: string; onLibrary?: () => void; local?: boolean; hasProject: boolean; onStart: () => void; onNew: () => void }) {
+  if (local) return (
+    <main className="home work-home">
+      <section className="hero">
+        <NightOffice />
+        <div className="hero-bot"><BotFigure state="working" size={112} /></div>
+        <div className="hero-copy">
+          <h1>今天做什么提案？</h1>
+          <div className="hero-cta">
+            <button type="button" className="btn btn-hero" onClick={onNew}>新建提案 <Icon name="arrow" size={18} /></button>
+            <button type="button" className="hero-link" onClick={onLibrary}>比稿资料库</button>
+          </div>
+          {hasProject && <button type="button" className="recent-work" onClick={onStart}>
+            <span>继续上次</span><strong title={latest}>{latest || '最近的项目'}</strong><Icon name="arrow" size={16} />
+          </button>}
+        </div>
+      </section>
+      <details className="work-guide">
+        <summary>使用手册</summary>
+        <dl>
+          <div><dt>要三套 PPT</dt><dd>新建提案，写明品牌、受众和投放场景。纯文字 KV 用默认结构，不带附件。在全自动里选「三套提案」。</dd></div>
+          <div><dt>只看十张图</dt><dd>同样用纯文字 KV，选「只做 10 张 KV」。留下值得讨论的方向，标记一张准备深化。标记只保存选择。</dd></div>
+          <div><dt>多轮找灵感</dt><dd>点右上角「创意脑暴」，写想法或上传文字简报。参考图选填。选图后可延伸、融合、深化，也能收藏后自由发散。</dd></div>
+          <div><dt>分阶段把关</dt><dd>新建提案 → 协作。确认任务，补充意见，再选创意方向和采用的图。包装、带附件或自定义结构走常规提案。</dd></div>
+          <div><dt>只改一套</dt><dd>在三案中选定一案，每条意见写一行，注明要保留的内容。核对必改项和逐条验收结果，再确认定稿。</dd></div>
+          <div><dt>交付与回退</dt><dd>提案从「终审与交付」下载，脑暴从「延展与打包」下载。旧稿到「比稿资料库」展开「版本历史」，有完整快照才能恢复。</dd></div>
+        </dl>
+        <details><summary>七个提案阶段</summary>
+          <ol className="home-stages">{STAGES.map(s=>
+            <li key={s.id}><span>{String(s.index).padStart(2,'0')}</span><strong>{s.name}</strong><p>{s.summary}</p></li>)}</ol>
+        </details>
+      </details>
+    </main>
+  );
   return (
     <main className="home">
       <div className="home-band"><span className="dot" />主理人整夜在线：研究、策略、创意、视觉、排版、终审</div>

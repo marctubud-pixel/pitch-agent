@@ -27,6 +27,8 @@ export type Act = (
   text: string,
   files?: File[],
   options?: {
+    route?: 'A'|'B'|'C';
+    receipt?: string;
     targetStage?: StageId;
     candidateIds?: string[];
     overrideReason?: string;
@@ -305,13 +307,13 @@ export function ChatPanel({
   const [files, setFiles] = useState<File[]>([]),
     [error, setError] = useState('');
   const finalWaiting = p.stage==='final' && p.status==='waiting' &&
-    (p.finalReview?.outcome==='blocked' || p.finalReview?.outcome==='ready');
-  const canRevise = p.status==='done' || finalWaiting;
-  const suggested = p.finalReview?.outcome==='blocked' ? p.finalReview.returnStage :
+    (!!p.fullProposal || p.finalReview?.outcome==='blocked' || p.finalReview?.outcome==='ready');
+  const canRevise = !p.focus && (p.status==='done' || finalWaiting);
+  const suggested = p.fullProposal ? 'layout' : p.finalReview?.outcome==='blocked' ? p.finalReview.returnStage :
     p.delivery?.state==='unverified' ? 'final' : 'layout';
   const [targetStage, setTargetStage] = useState<StageId>(suggested);
   useEffect(()=>setTargetStage(suggested),[p.id,suggested]);
-  const canAttach = p.status !== 'running';
+  const canAttach = p.focus?p.status==='waiting':p.status !== 'running';
 
   const { primary } = buildExecutionStreams(p);
   const bot = deriveBotStatus(p, primary);
@@ -326,7 +328,7 @@ export function ChatPanel({
   }, [messages.length, p.status, p.stage]);
 
   const send = async () => {
-    const f = canAttach ? files : [];
+    const f = canAttach && !p.focus ? files : [];
     const issue = fileIssue(f);
     setError(issue);
     if (
@@ -335,10 +337,10 @@ export function ChatPanel({
       !busy &&
       (draft.trim() || f.length) &&
       (await act(
-        'message',
+        p.focus?'revise_route':'message',
         draft.trim() || '请参考随附的资料。',
         f,
-        canRevise ? { targetStage } : undefined,
+        p.focus?{route:p.focus.key}:canRevise ? { targetStage } : undefined,
       ))
     ) {
       setDraft('');
@@ -431,9 +433,11 @@ export function ChatPanel({
             {error}
           </p>
         )}
-        <AttachmentChips items={files} remove={(i) => setFiles((fs) => fs.filter((_, n) => n !== i))} />
+        {!p.focus && <AttachmentChips items={files} remove={(i) => setFiles((fs) => fs.filter((_, n) => n !== i))} />}
+        {p.focus && <p className="composer-hint">已选 {p.focus.key} 案 · {p.status==='done'?'已定稿':'意见只应用于这一套'}</p>}
+        {canRevise && p.fullProposal && <p className="composer-hint">此处修改全部方案。只改一本，请先在提案中选定。</p>}
         {canRevise && <RevisionStage value={targetStage} change={setTargetStage} />}
-        {(p.status === 'done' || (p.stage === 'visual' && p.status === 'waiting')) && (
+        {!p.focus && (p.status === 'done' || (p.stage === 'visual' && p.status === 'waiting')) && (
           <p className="composer-hint">
             {p.status === 'done'
               ? '提交后会保留当前版本，从所选阶段修改。'
@@ -441,19 +445,20 @@ export function ChatPanel({
           </p>
         )}
         <div className="chat-input">
-          <AttachButton
+          {!p.focus && <AttachButton
             projects={projects}
             disabled={!canAttach || busy}
             disabledHint="当前阶段运行中，完成后可补充材料"
             inputId="chat-file"
             onAdd={(fs) => setFiles((prev) => [...prev, ...fs])}
-          />
+          />}
           <input
+            disabled={!!p.focus && !canAttach}
             ref={composerRef}
             aria-label="给主理人的消息"
             value={draft}
             placeholder={
-              briefNeedsClarification(p)
+              p.focus ? (canAttach?'只改 '+p.focus.key+' 案，写下意见…':p.delivery?.reason) : briefNeedsClarification(p)
                 ? '补充你希望获得的提案…'
                 : p.status === 'done'
                   ? '哪里要改？告诉主理人…'

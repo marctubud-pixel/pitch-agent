@@ -1,3 +1,4 @@
+import {assessDecision} from './decision-insight.mjs';
 const chapters = ['行业与市场','竞争与同类传播','人群与接触情境'];
 export const researchAngles = {
   '行业与市场': ['品类规模与走势','供给与竞争格局','渠道与销售结构','品类价格带','品类创新与变化'],
@@ -102,7 +103,7 @@ export function validateStrategyAdvice(items, digest) {
   });
 }
 
-export async function editResearchDigest(call, findings, project) {
+export async function editResearchDigest(call, findings, project, onEvent) {
   const reviewed = findings.some(f => f.editorialAngle);
   const eligible = findings.map((f,findingIndex)=>({findingIndex,visualOnly:f.visualOnly,chapter:f.chapter,conclusion:f.conclusion,evidence:f.evidence,
     implication:f.implication,caseTakeaways:(f.images ?? []).filter(i=>i.creatorRationale).map(i=>i.takeaway).filter(Boolean),source:f.source,angle:f.editorialAngle,observations:(f.images ?? []).filter(image=>image.sameCategory || !Object.hasOwn(image,'creatorRationale') || image.creatorRationale).map(image=>image.observation)})).filter(f=>!f.visualOnly && chapters.includes(f.chapter) && (!reviewed || f.angle));
@@ -134,19 +135,22 @@ export async function editResearchDigest(call, findings, project) {
     'strategyAdvice 写一至三条供下一步策略使用的具体设计建议，每条的 findingIndices 只引用本版所选 digest 的原 findingIndex，不写市场预测或未经证实的功能承诺。建议应明确在本案的哪个触点、优先讲什么、用什么方式测试。',
     '只输出客户读得懂的短句，不写流程、来源编号和执行说明。',
   ].join('');
-  let correction = '';
+  let correction = '', summary;
   for (let attempt=0;attempt<2;attempt++) {
     const result = await call(instruction+correction,[],schema,task);
     try {
       const researchDigest = validateResearchDigest(result.parsedOutput?.digest,findings);
       const strategyAdvice = validateStrategyAdvice(result.parsedOutput?.strategyAdvice,researchDigest);
-      return {researchDigest,strategyAdvice};
+      summary={researchDigest,strategyAdvice};
+      break;
     }
     catch(error) {
       if (attempt===1) throw error;
       correction='上一次输出未通过校验，请针对以下问题重编：'+error.message;
     }
   }
+  const decisionStudy=await assessDecision({project,call,onEvent});
+  return decisionStudy ? {...summary,decisionStudy} : summary;
 }
 
 // These are rewrite triggers, not display limits. Never truncate a qualifier or a quotation.

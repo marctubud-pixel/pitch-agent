@@ -9,6 +9,7 @@ declare global {
 }
 
 interface Props {
+  compact?: boolean;
   projectTitle?: string;
   inWorkspace: boolean;
   onHome: () => void;
@@ -17,6 +18,8 @@ interface Props {
   onReset: () => void;
   onLibrary: () => void;
   onBrainstorm?: () => void;
+  onTeam?: () => void;
+  onDeck?: () => void;
   unread: boolean;
 }
 
@@ -74,8 +77,11 @@ export function TopBar(p: Props) {
         <div className="topbar-right">
           {p.onBrainstorm && <button type="button" className="btn" onClick={p.onBrainstorm}>创意脑暴</button>}
           {p.inWorkspace && <>
-          {!personal && <span className="tag-demo">本地工作台</span>}
-          <button
+          {!personal && !p.compact && <span className="tag-demo">本地工作台</span>}
+          {p.onTeam ? <>
+            {p.onDeck && <button type="button" className="btn" onClick={p.onDeck}><Icon name="deck" /> 看提案</button>}
+            <button type="button" className="btn btn-dark" onClick={p.onTeam}>Agent 视图 <Icon name="arrow" /></button>
+          </> : <button
             type="button"
             className={`btn ${p.chatOpen ? 'is-on' : ''}`}
             onClick={p.onToggleChat}
@@ -83,7 +89,7 @@ export function TopBar(p: Props) {
           >
             <Icon name="chat" />
             对话{p.unread && !p.chatOpen && <span className="dot dot-live btn-dot" />}
-          </button>
+          </button>}
           </>}
           <div className="menu-wrap" ref={wrap}>
             <button

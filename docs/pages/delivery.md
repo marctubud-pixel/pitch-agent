@@ -1,8 +1,12 @@
 # 终审与交付 · 页面开发规格
 
-规范版本：1.3.0。页面ID：`delivery`。状态：已确认要求汇编。负责人见[final-review-owner](../agents/final-review-owner.md)，业务按[终审协议](../specs/final-review.md)。
+规范版本：1.4.0。页面ID：`delivery`。状态：已确认要求汇编。负责人见[final-review-owner](../agents/final-review-owner.md)，业务按[终审协议](../specs/final-review.md)。
 
 这是页面显示、状态与交互合同；业务做法由岗位和方法承担，页面实现不自行改变业务门禁。共同视觉规则见[桌面UI基线](../specs/ui-system.md)。
+
+## 选定稿
+
+三案比较与确认交付分开。选择一本后展示本案封面、整本预览和意见框。原版仍有待核项时，提交前可查看原因、直接定位实页。先显示逐条结果和未解决的问题，再展开依据及修改页对照。下载动作不等于确认。只确认本案，另外两案维持原状态，用户可从历史恢复。
 
 ## 使用任务
 

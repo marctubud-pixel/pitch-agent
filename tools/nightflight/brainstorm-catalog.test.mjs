@@ -91,6 +91,17 @@ test('all entry points reject archive, moderation, hard failures, unsafe IDs, du
   }
 });
 
+test('after a preview becomes unreadable, the next search drops it from the results and total', async t => {
+  const { previews, catalog } = fixture(t, [{ id: 'a' }, { id: 'b' }]);
+  assert.equal((await catalog.search()).total, 2);
+  // Overwrite in place so the directory timestamp can stay unchanged.
+  writeFileSync(join(previews, 'a.webp'), Buffer.alloc(128));
+  assert.equal(await catalog.read('a'), null);
+  const next = await catalog.search();
+  assert.equal(next.total, 1);
+  assert.deepEqual(next.items.map(item => item.id), ['b']);
+});
+
 test('links are denied for previews and database, including a later swap and a linked ancestor', async t => {
   const { root, directory, filename, previews, catalog } = fixture(t, [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   assert.ok(await catalog.read('a'));

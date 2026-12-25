@@ -5,11 +5,12 @@ import { LogBar } from './LogBar';
 import { Box } from 'lucide-react';
 import { Icon } from './Icon';
 import { B, code, maxParents, message, modes, note, refPayload, targets, where,
-  type Draft, type Mode, type Piece, type Reply, type Round, type Session, type Summary, type Target } from './brainstormTypes';
+  type Director, type Draft, type Mode, type Piece, type Reply, type Round, type Session, type Summary, type Target } from './brainstormTypes';
 import { BrainstormDialog, DownloadText } from './BrainstormDialog';
 import { BrainstormGallery } from './BrainstormGallery';
 import References from './BrainstormReferences';
 import './Brainstorm.css';
+import PhotoStudio from './PhotoStudio';
 
 interface Props {
   initialBrief:string; initialFiles:File[]; initialTarget?:Target;
@@ -19,6 +20,10 @@ const blank:Draft={ brief:'',seed:'',target:'kv',refs:[] };
 const pictures='.png,.jpg,.jpeg,.webp', documents='.txt,.md,.pdf,.docx,.pptx';
 const accept=pictures+','+documents;
 const imageFile=(file:File)=>/\.(png|jpe?g|webp)$/i.test(file.name);
+const reviewCalls=(version?:Director['version'])=>version==='2.5'?12:8;
+const directorCost=(version:Director['version'])=>version==='2.5'
+  ?'约多 13 次模型调用，含 4 次创意潜力视觉复核，费用可能增加。'
+  :'约多 9 次文字或视觉模型调用，费用可能增加。';
 const hints:Record<Mode,string>={
   free:'从本轮材料出发，探索 10 个新方向。',
   extend:'沿用选中作品的创意，换场景或表现手法。',
@@ -86,7 +91,7 @@ async function proposalImage(p:Piece) {
   const suffix=blob.type==='image/jpeg'?'jpg':'png';
   return new File([blob],'脑暴-'+p.id+'.'+suffix,{type:blob.type});
 }
-type Confirm = {kind:'retry'; round:Round; piece?:Piece}|{kind:'start'}|{kind:'adopt'; piece:Piece; round:Round}|{kind:'leave'; go:()=>void};
+type Confirm = {kind:'retry'; round:Round; piece?:Piece}|{kind:'review';round:Round}|{kind:'start'}|{kind:'adopt'; piece:Piece; round:Round}|{kind:'leave'; go:()=>void};
 
 function SessionMenu({back,create,disabled}:{back:()=>void;create:()=>void;disabled:boolean}) {
   const settings=window.webkit?.messageHandlers?.openModelSettings;
@@ -123,6 +128,8 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   const [inputVersion,changeInput]=useState(0);
   const [draft,setDraft]=useState<Draft>({...blank,brief:initialBrief,target:initialTarget||'kv'});
   const [files,setFiles]=useState(initialFiles);
+  const [director,setDirector]=useState(false);
+  const [directorVersion,setDirectorVersion]=useState<Director['version']>('2.4');
   const [setup,compose]=useState(true), [busy,wait]=useState(false);
   const [selected,pick]=useState<string[]>([]), [mode,setMode]=useState<Mode>('free');
   const [history,list]=useState<Summary[]>(), [confirm,ask]=useState<Confirm>();
@@ -136,6 +143,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   useEffect(()=>()=>finding?.abort(),[finding]);
   const [error,fail]=useState(''),[success,say]=useState(''),[dirty,mark]=useState(false);
   const [pollError,warn]=useState('');
+  const [photo,openPhoto]=useState(false);
   const revision=useRef(0), root=useRef<HTMLDivElement>(null);
   const rounds=s?.rounds||[], active=rounds.find(r=>r.status==='running');
   const completed=active?.images.filter(p=>p.status==='done').length;
@@ -186,7 +194,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
     else if(mode==='free'||(mode==='deepen'&&v.length!==1)||(mode==='mix'&&v.length===1))setMode('extend');
   }
   function load(session?:Session) {
-    setTab(undefined);drag(false);setDirectionOpen(!!session?.seed);
+    setDirector(false);setDirectorVersion('2.4');setTab(undefined);drag(false);setDirectionOpen(!!session?.seed);
     setSession(session);nextVersion(v=>v+1);
     setDraft(session?{brief:session.brief,seed:session.seed,target:session.target,refs:session.refs}:blank);
     setFiles([]);select([]);list(undefined);mark(false);say('');fail('');warn('');
@@ -216,6 +224,8 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   }
   function save(start=false) {
     if(freeze||readIssue||(start&&!canStart))return;
+    // Consume the opt-in on submission, even if the response is interrupted.
+    if(start){setDirector(false);setDirectorVersion('2.4')}
     void task(async()=>{
       const payload={...prepared,refs:draft.refs.map(refPayload)};
       let current=s;
@@ -233,7 +243,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
         }
       }
       if(start||s||payload.refs.length){
-        const request=start?{action:'start',...payload,mode,parentIds:ids}:{action:'save',...payload};
+        const request=start?{action:'start',...payload,mode,parentIds:ids,...(director?{director:true,directorVersion}:{})}:{action:'save',...payload};
         current=(await api<Reply>(where(current.id),request)).session;
       }
       setSession(current);setFiles([]);mark(false);setDraft({brief:current.brief,seed:current.seed,target:current.target,refs:current.refs});
@@ -262,6 +272,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
     switch(confirm.kind){
       case 'leave': confirm.go();break;
       case 'start': save(true);break;
+      case 'review': action({action:'review',roundId:confirm.round.id});break;
       case 'retry': action({action:'retry',roundId:confirm.round.id,id:confirm.piece?.id});break;
       case 'adopt': {
         const {piece:p,round:r}=confirm;
@@ -290,12 +301,14 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
     <header className="topbar">
       <div className="topbar-left"><Logo onClick={()=>leave(onBack)}/></div>
       <div className="topbar-right">
+        <button className="btn" disabled={freeze} onClick={()=>openPhoto(true)}>摄影样机</button>
         <button className="btn" disabled={busy||!!finding} onClick={()=>void task(async()=>{
           list((await api<{sessions:Summary[]}>(B)).sessions);
         })}><Icon name="log"/>会话历史</button>
         <SessionMenu disabled={busy||!!finding} back={()=>leave(onBack)} create={()=>leave(()=>load())}/>
       </div>
     </header>
+    {photo&&<PhotoStudio close={()=>openPhoto(false)} initial={draft.target}/>}
     {setup||!s?<main className="entry bs-setup">
       <div className="entry-box">
         {!!rounds.length&&<div className="bs-line">
@@ -406,6 +419,22 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
             </div>)}
             <button onClick={()=>setTab('refs')} className="link-btn">编辑参考 · {draft.refs.length} 张</button>
           </div>}
+          <div className="bs-director-option">
+            <label className="bs-row">
+              <input type="checkbox" checked={director} aria-describedby="bs-director-hint" onChange={e=>setDirector(e.target.checked)}/>
+              创意总监评审
+            </label>
+            <div className="bs-row">
+              {director&&<select aria-label="总监评审版本" value={directorVersion}
+                onChange={e=>setDirectorVersion(e.target.value as Director['version'])}>
+                <option value="2.5">V2.5 · 创意潜力</option>
+                <option value="2.4">V2.4 · 提案组合</option>
+                <option value="2.3">V2.3 · 经典</option>
+              </select>}
+              <small id="bs-director-hint">{director ? '14 选 10，出图后逐张评审。' : '仅本轮，额外消耗模型额度。'}</small>
+            </div>
+            {director&&<small className="bs-director-cost" role="status">{directorCost(directorVersion)}</small>}
+          </div>
         </fieldset>
         {(error||pollError)&&<p className="bs-warning" role="alert">{error||pollError}</p>}
         {success&&<small role="status">{success}</small>}
@@ -422,20 +451,20 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
       <References key={version} inputVersion={inputVersion} tab={tab} setTab={setTab} draft={prepared} finding={finding} setFinding={v=>{say('');setFinding(v)}}
         session={s} files={images} inputIssue={readIssue} change={refs=>edit({refs})} busy={freeze}/>
     </main>:<main className="bs-main">
-      <BrainstormGallery session={s} selected={selected} select={select} busy={busy} error={error} favorite={favorite}
-        retry={(round,piece)=>ask({kind:'retry',round,piece})} adopt={(piece,round)=>ask({kind:'adopt',piece,round})} edit={openSetup}/>
+      <BrainstormGallery key={version} session={s} selected={selected} select={select} busy={busy} error={error} favorite={favorite}
+        review={round=>ask({kind:'review',round})} retry={(round,piece)=>ask({kind:'retry',round,piece})} adopt={(piece,round)=>ask({kind:'adopt',piece,round})} edit={openSetup}/>
     </main>}
     {!setup&&<footer className="bs-bottom">
       {(error||pollError)&&<p className="bs-warning" role="alert">{error||pollError}</p>}
       {success&&<small role="status">{success}</small>}
       <div className="bs-line">
         {active?<><div role="status"><i className="dot dot-live"/>第 {active.number} 轮　已生成 {completed} / 10
-          <progress max={10} value={completed}/></div>
-          <button disabled={busy} className="bs-outline" onClick={()=>action({action:'stop'})}>停止生成</button></>:
+          {active.director?.stage==='reviewing'?'　正在评审':<progress max={10} value={completed}/>}</div>
+          <button disabled={busy} className="bs-outline" onClick={()=>action({action:'stop'})}>{active.director?.stage==='reviewing'?'停止评审':'停止生成'}</button></>:
         <><div className="bs-row"><span>勾选 {selected.length} / {maxParents}</span>
           {!!selected.length&&<><button onClick={()=>select([])}>清空</button>
             <button disabled={busy} onClick={()=>favorite(selected,true)}>收藏勾选作品</button></>}</div>
-          <div className="bs-row"><small>心形只收藏，勾选参与下一轮</small>
+          <div className="bs-row"><small>点心形收藏，勾选后可延伸或打包</small>
             <button disabled={busy} className="btn btn-dark bs-primary" onClick={openSetup}>准备下一轮 <Icon name="arrow"/></button></div></>}
       </div>
     </footer>}
@@ -457,17 +486,26 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
           list(undefined);leave(()=>void task(async()=>load((await api<Reply>(where(h.id))).session)))
         }}><span>{h.title}</span><small>{new Date(h.updatedAt).toLocaleString('zh-CN')}</small></button>)}
       </div></BrainstormDialog>}
-    {confirm&&<BrainstormDialog title={{leave:'还有未保存的修改',start:'开始本轮脑暴',retry:'重试出图',adopt:'转入新提案'}[confirm.kind]} close={()=>ask(undefined)}>
+    {confirm&&<BrainstormDialog title={{leave:'还有未保存的修改',start:'开始本轮脑暴',retry:'重试出图',review:'重新评审',adopt:'转入新提案'}[confirm.kind]} close={()=>ask(undefined)}>
       <div className="bs-pad">
         {confirm.kind==='leave'?'离开会丢失本次未保存的修改。可以先返回保存会话。':
-          confirm.kind==='adopt'?'将原始简报、所选方向的创意说明和这张图带入新提案。你可以在提交前继续修改。':<>
+          confirm.kind==='review'?<>
+            <p>只重新评审第 {confirm.round.number} 轮的 10 张作品，不重新出图。</p>
+            <p>预计调用视觉模型 {reviewCalls(confirm.round.director?.version)} 次，服务重试另计，可能产生费用。已发出的请求在停止后仍可能计费。</p>
+          </>:confirm.kind==='adopt'?'将原始简报、所选方向的创意说明和这张图带入新提案。你可以在提交前继续修改。':<>
           <p>{confirm.kind==='retry'?(confirm.piece?'仅重试这张作品。':'只重试本轮未完成项。'):
             targets[draft.target]+' · '+modes[mode]+' · 10 张。本轮使用'+materials+'。'+(!draft.refs.length?'未添加图库参考。':'')}</p>
+          {confirm.kind==='start'&&director&&<p className="bs-director-notice">
+            <b>创意总监 V{directorVersion}</b>　创意 14 选 10，生成后逐张评审 10 张作品。{directorVersion==='2.4'&&'另给出单稿或两稿互补的建议。'}{directorVersion==='2.5'&&'分别推荐值得和客户讨论的构思、当前稿件和提案组合。'}图库只用已选参考，建议不会自动采用。{directorCost(directorVersion)}
+          </p>}
+          {confirm.kind==='retry'&&confirm.round.director&&<p className="bs-director-notice">
+            本轮已开启创意总监。{!confirm.round.images.length&&'将重新构思和筛选，预计调用模型 2 次。'}补齐 10 张后会自动评审，预计调用视觉模型 {reviewCalls(confirm.round.director?.version)} 次，服务重试另计。
+          </p>}
           {confirm.kind==='start'&&mode==='free'&&!!selected.length&&<p>已勾选作品会存入候选，本轮不会使用这些图。</p>}
-          <p className="bs-muted">简报及相关图片将交给已配置的模型处理，可能产生费用。中途停止时，已发出的请求仍可能计费。</p>
+          <p className="bs-muted">简报和相关图片将发给已配置的模型，可能收费。停止后，已发出的请求仍可能计费。</p>
         </>}
         <div className="bs-actions"><button onClick={()=>ask(undefined)}>取消</button>
-          <button className="btn btn-dark bs-primary" onClick={go}>{{leave:'放弃修改',start:'确认生成',retry:'确认重试',adopt:'转入新提案'}[confirm.kind]}</button></div>
+          <button className="btn btn-dark bs-primary" onClick={go}>{{leave:'放弃修改',start:'确认生成',retry:'确认重试',review:'确认评审',adopt:'转入新提案'}[confirm.kind]}</button></div>
       </div></BrainstormDialog>}
   </div></div>;
 }

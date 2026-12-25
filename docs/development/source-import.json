@@ -2251,40 +2251,40 @@
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/App.tsx": {
-      "sha256": "41aa038313f386d1157630967a4f4ddce6a928fdc4b28fcf525b99d9d4c98bac",
-      "reason": "接入独立脑暴入口、创意会话或本机模型适配器，保留提案模式与原始导入身份。接入同版交付判断、必改返工或可逆的版本历史。"
+      "sha256": "473dd311e954533a0c38949313e4170d0f3ec4e3669878ef51e67727622ac62f",
+      "reason": "接入创意团队、七阶段提案、选定案修改与十稿试选，保留普通提案和独立脑暴。向本机首页提供最近项目名和资料库入口。"
     },
     "apps/workbench-preview/nightflight/src/components/Attachments.tsx": {
       "sha256": "1bd9cd31bbfe89a109a4c992a2d3c62167d15fd6b58b450b890861f148cfc45f",
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/components/ChatPanel.tsx": {
-      "sha256": "d959266f28b0da136d2915661da88e6783c20159570ca3adf19ec8d4bb37bee8",
-      "reason": "将右侧对话收口为主理人阶段里程碑汇报、可点击跳转交付链接与富方向决策卡，不再逐条刷底层事件。接入同版交付判断、必改返工或可逆的版本历史。"
+      "sha256": "cd75d0f0de164863dba9040d77426461d5052ba42c618528324ff8b555d36ab3",
+      "reason": "完整提案按当前选定案提交意见，区分整案返修和单案复验。"
     },
     "apps/workbench-preview/nightflight/src/components/DetailSheet.tsx": {
-      "sha256": "7a0be2d3b5a8e3b61dd4bb5d05020449cc35da439dbd8253e7307151de0bd0ca",
-      "reason": "精简七阶段详情页，移除冗余的原始文件与下载、执行记录与检索记录折叠块，保留各阶段核心交付内容。"
+      "sha256": "434281dad7f5c7d29c84601a25fed57a529021eafea6fcb6ca53f9b2175c1f1e",
+      "reason": "有研究章节但摘要仍待编辑时，保留从同版研究底稿重试的入口。"
     },
     "apps/workbench-preview/nightflight/src/components/Home.tsx": {
-      "sha256": "9c5940034f0c30e34a622913d09aa38295e921da8753444f78b87065787f9cf9",
-      "reason": "夜航研究页及入口按项目模式展示首轮取证、定向补查与协作决定。"
+      "sha256": "bfab58d0203e06139139ce4965263292de426e1b52c35344e8fcda9440a9a3f9",
+      "reason": "区分全自动文字 KV 一主两备和常规项目的引导。本机首页提供新建、继续、资料库和可展开的使用手册。"
     },
     "apps/workbench-preview/nightflight/src/components/Library.tsx": {
-      "sha256": "c0a32e15031986e0f17b4a22c36c4e293949b71a4eff0de5bd715e284370ca7a",
-      "reason": "整合桌面项目资料库及登录后模型设置菜单，保留夜航原生交互。接入同版交付判断、必改返工或可逆的版本历史。"
+      "sha256": "ed4c1aef9cf0fd0ed97a848eca44e27dee41a95d876dc0fb0d14d9da89234feb",
+      "reason": "整合桌面项目资料库及登录后模型设置菜单，保留夜航原生交互。接入同版交付判断、必改返工或可逆的版本历史。本机优先显示现稿与进入项目按钮，把简报、历史和其他文件折叠。"
     },
     "apps/workbench-preview/nightflight/src/components/LogBar.tsx": {
-      "sha256": "8a9a79637a45c16ac9da46e83b95d2b8621a853570ee05c14de9894bbe709d95",
-      "reason": "顶部黑屏默认仅显示带语义符号的业务进度，展开后支持一键切换含 API 明细视图。"
+      "sha256": "70ae094a27417b82a07ad1c7cba253389089e609b506e1700b98342598eea47f",
+      "reason": "在完整提案工作区收起模式的附加说明，保留展开记录。"
     },
     "apps/workbench-preview/nightflight/src/components/StartScreen.tsx": {
-      "sha256": "c87a068622466c4aafff0316f9c0990eea50cca896891a24400bbc8c54ff5db1",
-      "reason": "接入独立脑暴入口、创意会话或本机模型适配器，保留提案模式与原始导入身份。"
+      "sha256": "f90dfb8c0cb5c7bc84727fa27315c36470845f45931d951e0ae7adef617fb400",
+      "reason": "简化全自动、协作和独立脑暴入口，增加本机纯文字 KV 在选图后停止的选项。本机按交付内容二选一，保留常规提案、协作和脑暴。"
     },
     "apps/workbench-preview/nightflight/src/components/TopBar.tsx": {
-      "sha256": "9718ae53c6256056716b4f91e662c383041b7ca14ce97bb140cd7863af8fd713",
-      "reason": "接入独立脑暴入口、创意会话或本机模型适配器，保留提案模式与原始导入身份。"
+      "sha256": "e7b12f77219ee61121019235a489f7d877c6dce9824534202446db558417004b",
+      "reason": "支持创意团队提案、Agent 视图和紧凑的完整提案导航。"
     },
     "apps/workbench-preview/nightflight/src/components/Workspace.tsx": {
       "sha256": "c72f046818a13bc8c41d61ca6f1fe86e96821923b2ffa2b6a05002271965919b",
@@ -2303,12 +2303,12 @@
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/styles/detail.css": {
-      "sha256": "5b66ceb7fd75b4d1aba8a43aa00270e32f24bc4053c0abb86600b42034d7e98a",
-      "reason": "补充高清 16:9 提案页图及极简行内风格切换器样式。"
+      "sha256": "0df4590deda2b7512f0f4f6f45e1311fa62568f792f60222f47ce4566c8a183e",
+      "reason": "为消费者洞察和研究推导增加分层阅读样式。"
     },
     "apps/workbench-preview/nightflight/src/styles/shell.css": {
-      "sha256": "5a52a2343c4c95ac3e08e4098a16e8ce005e5e537b3ad69a7c0868ff75299e42",
-      "reason": "支持同版逐页稿、材料交接与客户页序的排版及查看。"
+      "sha256": "b5c77d2f3cbdc75aefc44aca9d19eeb73c4fe86cd165a7d63e649441c91fce03",
+      "reason": "适配简化后的合作模式选择和不同窗口宽度。本机模式选择与窄屏布局，保留原生单选与焦点。"
     },
     "apps/workbench-preview/src/proposal/qingyu-visual/QingyuVisualPreview.tsx": {
       "sha256": "a210e3b5af2d69b680154c13c71ce468d8f8a702c393697b55b36252845d7650",
@@ -2371,8 +2371,12 @@
       "reason": "精修版导出时清理幻灯片原生形状的默认投影。"
     },
     "apps/workbench-preview/nightflight/src/styles/library.css": {
-      "reason": "接入同版交付判断、必改返工或可逆的版本历史。",
-      "sha256": "16d5c2c50cfcbbdc9988a6141179b74035d6feb2dc7401202d63ce4a3de1059e"
+      "reason": "接入同版交付判断、必改返工或可逆的版本历史。项目信息分组与现稿下载。",
+      "sha256": "858237cb08989dbfdd9310429c5da049d50c9cda65ed35bef3a17f0809afcd64"
+    },
+    "apps/workbench-preview/nightflight/src/styles/home.css": {
+      "sha256": "c9c51319c1f6d7287a4fb79e23bdf5e5e738477953f96715edf4663defb42603",
+      "reason": "本机简版首页、继续按钮和折叠手册的布局。"
     }
   },
   "nightflightArchive": {

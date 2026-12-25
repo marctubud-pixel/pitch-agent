@@ -33,7 +33,18 @@ function locate(directory) {
     const file = stat(path + suffix);
     if (file && (!file.isFile() || file.size)) return null;
   }
-  return { path, previews, version: stamp(db) + '/' + stamp(stat(previews)) };
+  // HFS+ can give two commits the same file timestamp. Include SQLite's
+  // file change counter so a withdrawal is visible on the next request.
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = fstatSync(fd);
+    const counter = Buffer.alloc(4);
+    if (!info.isFile() || info.nlink !== 1 || stamp(info) !== stamp(db) ||
+        readSync(fd, counter, 0, 4, 24) !== 4) return null;
+    return { path, previews, version: [stamp(db), counter.readUInt32BE(0), stamp(stat(previews))].join('/') };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function readRows(path) {
@@ -298,7 +309,12 @@ export function createBrainstormCatalog({ directory = process.env.NIGHTFLIGHT_BR
       const row = index?.records.get(id);
       if (!row) return null;
       const bytes = preview(index.previews, id, row.version);
-      return bytes ? { bytes, mime: 'image/webp', item: { ...row.item } } : null;
+      if (!bytes) {
+        // A failed preview read can reveal a change the directory timestamp missed.
+        if (version === index.version) cache = version = undefined;
+        return null;
+      }
+      return { bytes, mime: 'image/webp', item: { ...row.item } };
     },
     close() { closed = true; cache = version = undefined; },
   };

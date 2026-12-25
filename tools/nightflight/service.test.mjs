@@ -1056,3 +1056,93 @@ test('an old layout with a differently named review can be recovered only as its
   assert.deepEqual(result.finalReview,before.finalReview);
   assert.equal(await p.download(result.artifacts.find(a=>a.kind==='pptx').url),'approved.pptx');
 });
+
+test('策略返工独立清掉本轮判断，恢复之前的研究与策略时保留原判断', async t=>{
+  const decisionStudy={version:1,study:{choice:'原来的判断'}};
+  let forwarded;
+  const state={research:{ready:true,findings:[],gaps:[],decisionStudy},
+    feedback:[{stage:'research',version:1,text:'核实选购场合'}],stageVersions:{research:1}};
+  const p=await legacyService(t,state,async({project})=>{
+    forwarded=project;
+    throw Error('策略调整中断');
+  });
+  assert.equal((await p.action({kind:'message',targetStage:'strategy',text:'重看购买者',expectedRevision:1})).status,200);
+  const failed=await p.settled();
+  assert.equal(failed.status,'failed');
+  assert.equal(failed.research.decisionStudy,undefined);
+  assert.deepEqual(forwarded.feedback.map(f=>f.text),['重看购买者']);
+  const {decisionOpinionKey}=await import('./decision-insight.mjs');
+  assert.equal(forwarded.decisionOpinionKey,decisionOpinionKey(failed));
+  p.reopen();
+  const restored=await p.action(restoreAction(failed));
+  assert.equal(restored.status,200);
+  assert.deepEqual(restored.data.project.research.decisionStudy,decisionStudy);
+});
+
+test('完整提案的研究提炼遇到中断或重启时，重试只处理已核发现',async t=>{
+  const steps=[];
+  const research={ready:true,sections:[{chapter:'行业与市场'}],digestPending:true,gaps:[],findings:[]};
+  const p=await legacyService(t,{stage:'research',mode:'auto',fullProposal:true,research,researchDigestOnly:true,status:'running'},async({project})=>{
+    steps.push(project.researchDigestOnly);
+    throw Error('模拟提炼中断');
+  });
+  for(let i=0;i<2;i++){
+    const pending=await p.read();
+    assert.equal(pending.status,'failed');
+    const res=await p.action({kind:'retry',expectedRevision:pending.revision});
+    assert.equal(res.status,200);
+    const failed=await p.settled();
+    assert.equal(failed.stage,'research');
+    assert.equal(failed.research.digestPending,true);
+    assert.equal(failed.status,'failed');
+    assert.match(failed.error,/提炼中断/);
+    p.reopen();
+  }
+  assert.deepEqual(steps,[true,true]);
+});
+
+test('锁定方案校验原件、绑定操作和版本，切换前可以恢复，重开不串案',async t=>{
+  const {planFor}=await import('./book-plan.mjs');
+  const artifacts=[],content=new Map();
+  function add(name,kind='image',stage='layout'){
+    const bytes=Buffer.from(name);
+    content.set(name,bytes);
+    artifacts.push({kind,name,stage,storageKey:name,storedHash:createHash('sha256').update(bytes).digest('hex')});
+    return name;
+  }
+  const routes=[...'ABC'].map(key=>{
+    const plan=planFor({include:[5],peak:12,opening:'先有声音',turn:'展现产品',payoff:'记住动作',finish:'请听一听',
+      reason:'以声音贯穿',photos:['place','product','scene','before','after']},key,'1'.repeat(64));
+    return {key,copyId:key,theme:key+' 提案',plan,direction:{design:{}},pptx:add(key+'.pptx','pptx'),kv:add(key+'.png'),
+       slides:plan.slots.map((slot,i)=>({slot,title:'主题'+i,body:'正文',notes:'说明',preview:add(key+i+'.png')}))};
+  });
+  const name=add('终审记录.json','text','final');
+  const audit={refined:true,blocked:true,outputs:[{name,sha256:artifacts.at(-1).storedHash}]};
+  const svc=await legacyService(t,{stage:'final',status:'waiting',mode:'auto',fullProposal:true,
+    creativeTeam:{routes,audit,progress:'有待核项'},artifacts},()=>assert.fail());
+  const write=async(name,data)=>writeFile(join(svc.root,'example','files',name),data);
+  for(const [name,bytes]of content)await write(name,bytes);
+  const first=await svc.read();
+  assert.equal(first.delivery.state,'blocked');
+  const action={kind:'lock_route',opId:'choose-c',route:'C',expectedRevision:first.revision};
+  const locked=(await svc.action(action)).data.project;
+  assert.equal(locked.focus.key,'C');assert.equal(locked.focus.state,'locked');
+  assert.equal((await svc.action(action)).data.project.revision,locked.revision);
+  assert.equal((await svc.action({...action,route:'A'})).status,409);
+  svc.reopen();
+  assert.equal((await svc.read()).focus.origin,locked.focus.origin);
+  const current={...action,opId:'save-c',expectedRevision:locked.revision};
+  for(const patch of [{kind:'message',targetStage:'layout',text:'只改 C'},{kind:'accept_final'},
+      {kind:'revise_route',route:'A',text:'改一下'},{kind:'revise_route',expectedRevision:1,text:'改一下'},
+      {kind:'accept_route',receipt:'wrong'}])
+    assert.equal((await svc.action({...current,...patch})).status,409);
+  await write('A.pptx','被替换');
+  assert.equal((await svc.read()).delivery.state,'stale');
+  assert.equal((await svc.action({...current,kind:'unlock_route'})).status,409);
+  await write('A.pptx',content.get('A.pptx'));
+  const returned=(await svc.action({...current,kind:'unlock_route'})).data.project;
+  assert.equal(returned.focus,undefined);
+  assert.deepEqual(returned.artifacts,first.artifacts);
+  const restored=await svc.action({...action,opId:'choose-a',route:'A',expectedRevision:returned.revision});
+  assert.equal(restored.data.project.focus.key,'A');
+});

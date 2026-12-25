@@ -13,7 +13,38 @@ export interface Piece {
   status:'pending'|'running'|'done'|'failed'|'stopped'; url?:string; error?:string
 }
 export interface Draft {brief:string; seed:string; target:Target; refs:Reference[]}
+type Vote = {id:string|null; reason:string};
+type Evidence = {id:string; detail:string};
+type Verdict = {ids:string[]; votes:number; blockedIds?:string[]};
+export type Proposal = {memory:string|null; demo:string|null};
+export interface Director {
+  version:'2.3'|'2.4'|'2.5';
+  stage:'planning'|'drawing'|'reviewing'|'ready'|'failed'|'stopped';
+  plan?:{
+    benefit:string; features:string[]; conventions:string; referenceCount:number;
+    shortlist:{id:string; reason:string}[]; rejected?:{title:string; reason:string}[]
+  };
+  review?:{
+    ballots:{
+      role:string; impressions:Evidence[]; violations?:Evidence[];
+      idea:Vote; benefit:Vote; pitch:Vote; risk:string; proposal?:Proposal & {reason:string}
+    }[];
+    verdict:{idea:Verdict; benefit:Verdict; pitch:Verdict};
+    proposal?:{options:Proposal[]; votes:number; blockedIds?:string[]};
+    potential?:{
+      ballots:{
+        role:string; lead:string|null; reason:string;
+        works:{id:string; action:'keep'|'revise'|'demo'|'drop'; detail:string}[]
+      }[];
+      verdict:{ids:string[]; votes:number};
+      shortlist:{id:string; votes:number}[];
+      blockedIds:string[]
+    }
+  };
+  error?:string
+}
 export interface Round extends Draft {
+  director?:Director;
   id:string; number:number; mode:Mode; parentIds:string[]; images:Piece[];
   status:'running'|'done'|'partial'|'failed'|'stopped'; error?:string
 }
