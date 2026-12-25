@@ -1,3 +1,7 @@
+import {hasReviewCopy} from './client-copy.mjs';
+import {speakerNotes} from './editorial.mjs';
+import {directions,studyIndices} from './direction-studies.mjs';
+import {measureAssets,planArtDirection,composePage,typeset} from './page-direction.mjs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -9,8 +13,9 @@ const appRoot = fileURLToPath(new URL('../../apps/workbench-preview/', import.me
 const requireApp = createRequire(join(appRoot, 'package.json'));
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-export const DECK_STYLES = ['bento', 'editorial', 'consulting'];
+export const DECK_STYLES = ['bento', 'editorial', 'consulting', ...directions.map(d=>d.id)];
 export const DECK_STYLE_LABELS = {
+  ...Object.fromEntries(directions.map(d=>[d.id,d.name])),
   bento: '现代 4A',
   editorial: '东方画册',
   consulting: '商务咨询',
@@ -26,7 +31,27 @@ function esc(value = '') {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+    .replaceAll("'", '&#39;')
+    .replace(/(\d+(?:\.\d+)?)(%|糖|元|亿|万|家|杯|克|袋|盒|mL|ml|年)/gu, '<span class="nowrap">$1$2</span>');
+}
+
+function extractHeadlineStats(points = []) {
+  const stats = [];
+  const seen = new Set();
+  for (const pt of points) {
+    const matches = [...String(pt || '').matchAll(/(超?\d+(?:\.\d+)?%)/gu)];
+    for (const m of matches) {
+      const val = m[1];
+      if (seen.has(val)) continue;
+      seen.add(val);
+      // Extract short 8-14 char context right after the stat
+      const after = String(pt).slice(m.index + val.length).split(/[，,。；;]/u)[0]
+        .replace(/^(?:的)?(?:泛消费者|受访宠主|受访者|消费者)?/u, '').trim();
+      stats.push({ value: val, caption: clampText(after || '核心消费指标', 14) });
+      if (stats.length >= 2) return stats;
+    }
+  }
+  return stats;
 }
 
 function rgbToHex(rgbStr) {
@@ -40,9 +65,10 @@ function rgbToHex(rgbStr) {
 }
 
 function mapFontFamily(ff) {
-  if (!ff) return 'PingFang SC';
-  if (/Songti|Serif|Georgia|STSong|Noto Serif/i.test(ff)) return 'Songti SC';
-  if (/Mono|Menlo|Courier/i.test(ff)) return 'Menlo';
+  // Test the first family, not the "serif" suffix of a sans-serif fallback.
+  const first = (ff || '').split(',')[0].trim().replace(/^["']|["']$/gu, '');
+  if (/^(?:Songti SC|serif|Georgia|STSong|Noto Serif(?: SC)?)$/iu.test(first)) return 'Songti SC';
+  if (/^(?:monospace|Menlo|IBM Plex Mono|Courier(?: New)?)$/iu.test(first)) return 'Menlo';
   return 'PingFang SC';
 }
 
@@ -102,7 +128,11 @@ function extractPercentMetrics(points = []) {
 }
 
 function splitPeerLine(line) {
-  const m = line.match(/^([^，,：:用将以把在的]{2,10})(?:用|以|将|把|在|通过|主推|采用|：|:)(.+)$/u);
+  const colon = line.match(/^([^，,：:]{2,14})[：:]\s*(.+)$/u);
+  if (colon) {
+    return { brand: colon[1].trim(), detail: colon[2].trim() };
+  }
+  const m = line.match(/^([^，,：:用将以把在的]{2,10})(?:用|以|将|把|在|通过|主推|采用)(.+)$/u);
   if (m && !/^(?:两家|三家|多数|同类|竞品|行业|市场|品牌|主要|目前|常见)/u.test(m[1].trim())) {
     return { brand: m[1].trim(), detail: line.trim() };
   }
@@ -161,11 +191,11 @@ function paletteFor(style, theme = {}) {
   };
 }
 
-function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
+function buildHtmlSlides({ title, plan, imageByName, style, theme, art }) {
   const P = paletteFor(style, theme);
   const total = plan.pages.length;
   const deckLabel = theme.brandName || clampText(plan.pages[0]?.title || title, 20) || '品牌提案';
-  const allFigures = new Map([...plan.figures, ...(plan.derivatives ?? [])].map((f) => [f.id, f]));
+  const allFigures = new Map([...plan.figures, ...(plan.derivatives ?? []), ...(plan.peerImages ?? [])].map((f) => [f.id, f]));
   const copyByDir = new Map((plan.copy ?? []).filter((d) => d?.name).map((d) => [d.name, d]));
   const styleLabel = DECK_STYLE_LABELS[style] || '现代 4A';
 
@@ -199,21 +229,34 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
         <div data-ppt="line" style="position:absolute;left:60px;top:112px;width:1160px;height:1px;background:${P.line}"></div>
       `;
     }
-    // bento
+    // bento (现代 4A Editorial Header: warm-gold micro-bar + tracked section label + bold serif title + 1px rule)
     return `
-      ${labelText ? `
-        <div data-ppt="shape" style="position:absolute;left:56px;top:30px;width:${Math.min(260, Math.max(96, labelText.length * 14 + 28))}px;height:26px;border-radius:13px;background:#E2E8E5"></div>
-        <div data-ppt="text" style="position:absolute;left:68px;top:35px;font-size:11.5px;font-weight:700;color:${P.dark2}">${esc(clampText(labelText, 18))}</div>
-      ` : ''}
-      <div data-ppt="text" style="position:absolute;left:56px;top:66px;width:1168px;font-size:29px;font-weight:700;color:${P.ink}">${esc(heading)}</div>
+      <div data-ppt="shape" style="position:absolute;left:56px;top:38px;width:28px;height:3px;background:${P.accent}"></div>
+      ${labelText ? `<div data-ppt="text" class="mono" style="position:absolute;left:94px;top:31px;font-size:11.5px;font-weight:700;letter-spacing:.12em;color:${P.mute}">${esc(clampText(labelText, 18))}</div>` : ''}
+      <div data-ppt="text" class="serif" style="position:absolute;left:56px;top:58px;width:1168px;font-size:30px;font-weight:700;color:${P.ink}">${esc(heading)}</div>
+      <div data-ppt="line" style="position:absolute;left:56px;top:112px;width:1168px;height:1px;background:${P.line}"></div>
     `;
   };
 
   let directionCounter = 0;
+  let workCounter = 0;
   const chartSpecs = new Map(); // pageIndex -> native chart spec for PPTX injection
   const slideTemplates = [];
 
   const slideHtmls = plan.pages.map((page, idx) => {
+    const decision = art.decisions[idx];
+    // A requested gallery repair owns the full image frame and its caption.
+    const gallery = page.role === 'work' && page.refinements?.includes('gallery');
+    // Classic strategies and no-image comparisons keep each protected sentence in one native text object.
+    // The closing salutation and its follow-up also remain separately addressable.
+    const classic = !art.profile.direction && !page.editorial &&
+      (page.role === 'close' || page.role === 'strategy' || (page.role === 'peers' && !page.figures?.length));
+    const designed = !gallery && !classic && composePage(page, decision, art, imageByName, chartSpecs, idx);
+    if (designed) {
+      slideTemplates[idx] = decision.template;
+      return designed;
+    }
+    // Keep the compatibility path for draft roles outside the planned families.
     const num = page.number;
     const pts = page.points ?? [];
     const refinements = page.refinements ?? [];
@@ -252,108 +295,110 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
           ${footerHtml(num, true)}
         </section>`;
       }
-      // bento (现代 4A): Deep architectural dark surface with sleek geometric accent frame
+      // bento (现代 4A): Pure architectural typographic cover — dramatic scale contrast, clean left axis, pure negative space on right (ZERO empty placeholder box!)
+      const titleParts = page.title.split(/\s*[·｜|]\s*/u).filter(Boolean);
+      const hasBrandSplit = titleParts.length >= 2 && titleParts[0].length <= 8;
       return `<section class="slide" style="background:${P.dark};color:#fff">
-        <div data-ppt="shape" style="position:absolute;left:56px;top:52px;width:1168px;height:604px;border-radius:18px;background:${P.dark2};border:1px solid #2A4A3E"></div>
-        <div data-ppt="shape" style="position:absolute;left:116px;top:152px;width:68px;height:5px;border-radius:3px;background:${P.accent}"></div>
-        ${page.label ? `<div data-ppt="text" class="mono" style="position:absolute;left:116px;top:176px;font-size:13px;font-weight:700;color:${P.accent};letter-spacing:.12em">${esc(page.label)}</div>` : ''}
-        <div data-ppt="text" class="serif" style="position:absolute;left:116px;top:234px;width:1040px;font-size:${coverTitleSize}px;font-weight:700;line-height:1.28;color:#FFFFFF">${esc(page.title)}</div>
+        <div data-ppt="shape" style="position:absolute;left:920px;top:0;width:360px;height:720px;background:${P.dark2}"></div>
+        <div data-ppt="line" style="position:absolute;left:920px;top:0;width:1px;height:720px;background:#2A493E"></div>
+        <div data-ppt="shape" style="position:absolute;left:96px;top:132px;width:64px;height:4px;background:${P.accent}"></div>
+        ${hasBrandSplit ? `
+          <div data-ppt="text" class="serif" style="position:absolute;left:96px;top:172px;width:760px;font-size:96px;font-weight:700;line-height:1.08;letter-spacing:.06em;color:#FFFFFF">${esc(titleParts[0])}</div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:96px;top:300px;width:760px;font-size:38px;font-weight:700;line-height:1.35;letter-spacing:.03em;color:${P.accent}">${esc(titleParts.slice(1).join(' · '))}</div>
+        ` : `
+          <div data-ppt="text" class="serif" style="position:absolute;left:96px;top:192px;width:780px;font-size:${coverTitleSize}px;font-weight:700;line-height:1.25;color:#FFFFFF">${esc(page.title)}</div>
+        `}
         ${sub ? `
-          <div data-ppt="line" style="position:absolute;left:116px;top:434px;width:480px;height:1px;background:#35594C"></div>
-          <div data-ppt="text" style="position:absolute;left:116px;top:460px;width:960px;font-size:21px;line-height:1.7;color:#D4DFDA">${esc(sub)}</div>
+          <div data-ppt="line" style="position:absolute;left:96px;top:454px;width:540px;height:1px;background:#35594C"></div>
+          <div data-ppt="text" style="position:absolute;left:96px;top:482px;width:760px;font-size:20px;line-height:1.7;letter-spacing:.02em;color:#CFE0D9">${esc(sub)}</div>
         ` : ''}
         ${footerHtml(num, true)}
       </section>`;
     }
 
-    // 2. CONTENTS — 100% manuscript items only (zero fabricated intro text)
+    // 2. CONTENTS — Editorial 4A Magazine TOC (Left dark architectural column + Right hairline-separated rows, zero empty boxes!)
     if (page.role === 'contents') {
       slideTemplates[idx] = 'contents.list';
       const items = pts.length ? pts : [];
+      const step = Math.min(118, Math.floor(496 / Math.max(1, items.length)));
+      const startY = Math.max(124, Math.round((720 - items.length * step) / 2));
       if (style === 'editorial') {
-        const step = Math.min(116, Math.floor(520 / Math.max(1, items.length)));
         return `<section class="slide" style="background:${P.bg}">
-          ${page.label ? `<div data-ppt="text" class="mono" style="position:absolute;left:60px;top:36px;font-size:11.5px;letter-spacing:.14em;color:${P.mute}">${esc(page.label)}</div>` : ''}
-          <div data-ppt="text" class="serif" style="position:absolute;left:60px;top:120px;width:320px;font-size:52px;font-weight:700;line-height:1.18;color:${P.ink}">${esc(page.title)}</div>
-          <div data-ppt="shape" style="position:absolute;left:60px;top:210px;width:48px;height:3px;background:${P.accent}"></div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:72px;top:138px;width:300px;font-size:56px;font-weight:700;line-height:1.15;color:${P.ink}">${esc(page.title)}</div>
+          <div data-ppt="shape" style="position:absolute;left:72px;top:222px;width:56px;height:3px;background:${P.accent}"></div>
           ${items.map((item, i) => `
-            <div data-ppt="line" style="position:absolute;left:460px;top:${132 + i * step}px;width:760px;height:1px;background:${P.line}"></div>
-            <div data-ppt="text" class="mono" style="position:absolute;left:460px;top:${152 + i * step}px;font-size:15px;font-weight:700;color:${P.accent}">${String(i + 1).padStart(2, '0')}</div>
-            <div data-ppt="text" class="serif" style="position:absolute;left:530px;top:${146 + i * step}px;width:680px;font-size:${items.length > 5 ? 22 : 28}px;font-weight:700;color:${P.ink}">${esc(item)}</div>
+            <div data-ppt="line" style="position:absolute;left:452px;top:${startY + i * step}px;width:768px;height:1px;background:${P.line}"></div>
+            <div data-ppt="text" class="serif" style="position:absolute;left:452px;top:${startY + 22 + i * step}px;font-size:34px;font-weight:700;color:${P.accent}">${String(i + 1).padStart(2, '0')}</div>
+            <div data-ppt="text" class="serif" style="position:absolute;left:532px;top:${startY + 26 + i * step}px;width:680px;font-size:${items.length > 5 ? 21 : 26}px;font-weight:700;color:${P.ink}">${esc(item)}</div>
           `).join('')}
           ${footerHtml(num)}
         </section>`;
       }
-      const cols = Math.min(4, Math.max(2, items.length));
-      const rows = Math.max(1, Math.ceil(items.length / cols));
-      const cardW = Math.floor((1168 - (cols - 1) * 20) / cols);
-      const cardH = rows === 1 ? 444 : Math.floor((460 - (rows - 1) * 20) / rows);
       return `<section class="slide" style="background:${P.bg}">
-        ${headerHtml(page.label || '目录', page.title)}
-        ${items.map((item, i) => {
-          const x = 56 + (i % cols) * (cardW + 20);
-          const y = 164 + Math.floor(i / cols) * (cardH + 20);
-          const hi = i === 2;
-          return `
-            <div data-ppt="shape" style="position:absolute;left:${x}px;top:${y}px;width:${cardW}px;height:${cardH}px;border-radius:${style === 'bento' ? '14px' : '2px'};background:${P.card};border:1px solid ${P.line}"></div>
-            <div data-ppt="shape" style="position:absolute;left:${x}px;top:${y}px;width:${cardW}px;height:8px;border-radius:${style === 'bento' ? '14px' : '0'};background:${hi ? P.accent : P.dark2}"></div>
-            <div data-ppt="text" class="mono" style="position:absolute;left:${x + 26}px;top:${y + (rows > 1 ? 26 : 44)}px;font-size:${rows > 1 ? 30 : 44}px;font-weight:700;color:${hi ? P.accent : P.dark2}">${String(i + 1).padStart(2, '0')}</div>
-            <div data-ppt="text" style="position:absolute;left:${x + 26}px;top:${y + (rows > 1 ? 82 : 144)}px;width:${cardW - 52}px;font-size:${rows > 1 ? 18 : 22}px;font-weight:700;line-height:1.4;color:${P.ink}">${esc(item)}</div>
-          `;
-        }).join('')}
+        <div data-ppt="shape" style="position:absolute;left:0;top:0;width:392px;height:720px;background:${P.dark}"></div>
+        <div data-ppt="shape" style="position:absolute;left:72px;top:174px;width:52px;height:4px;background:${P.accent}"></div>
+        <div data-ppt="text" class="serif" style="position:absolute;left:72px;top:206px;width:260px;font-size:54px;font-weight:700;color:#FFFFFF">${esc(page.title)}</div>
+        <div data-ppt="line" style="position:absolute;left:72px;top:300px;width:220px;height:1px;background:#2E4F43"></div>
+        ${items.map((item, i) => `
+          <div data-ppt="line" style="position:absolute;left:460px;top:${startY + i * step}px;width:760px;height:1px;background:${P.line}"></div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:460px;top:${startY + 20 + i * step}px;font-size:38px;font-weight:700;color:${i === 2 ? P.accent : P.dark2}">${String(i + 1).padStart(2, '0')}</div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:546px;top:${startY + 28 + i * step}px;width:668px;font-size:${items.length > 5 ? 21 : 26}px;font-weight:700;color:${P.ink}">${esc(item)}</div>
+        `).join('')}
         ${footerHtml(num)}
       </section>`;
     }
 
-    // 3. BRIEF — Clean asymmetric Bento or 2-column grid (zero fabricated copy or English tags)
+    // 3. BRIEF — Asymmetric Editorial Tension Spread (Left deep-ink mission anchor + Right hairline-separated pillars, zero empty boxes!)
     if (page.role === 'brief') {
       slideTemplates[idx] = 'summary.list';
-      if (style === 'bento' && pts.length >= 2) {
+      if (pts.length >= 2) {
+        const { brand: heroBrand, detail: heroDetail } = splitPeerLine(pts[0]);
         const rightPts = pts.slice(1);
-        const gap = rightPts.length > 4 ? 10 : 18;
-        const cardH = Math.floor((514 - (rightPts.length - 1) * gap) / rightPts.length);
-        const fontSz = rightPts.length > 4 ? 14 : 17;
+        const step = Math.min(186, Math.floor(492 / Math.max(1, rightPts.length)));
+        const fontSz = rightPts.length > 3 ? 14.5 : 16.5;
         return `<section class="slide" style="background:${P.bg}">
-          ${headerHtml(page.label || '需求回顾', page.title)}
-          <div data-ppt="shape" style="position:absolute;left:56px;top:134px;width:456px;height:514px;border-radius:14px;background:${P.dark2}"></div>
-          <div data-ppt="text" class="mono" style="position:absolute;left:86px;top:168px;font-size:14px;font-weight:700;color:${P.accent}">01</div>
-          <div data-ppt="text" class="serif" style="position:absolute;left:86px;top:216px;width:396px;font-size:28px;font-weight:700;line-height:1.55;color:#FFFFFF">${esc(pts[0])}</div>
-          <div data-ppt="line" style="position:absolute;left:86px;top:450px;width:56px;height:3px;background:${P.accent}"></div>
+          ${headerHtml(page.label || '课题解读', page.title)}
+          <div data-ppt="shape" style="position:absolute;left:56px;top:144px;width:452px;height:498px;background:${style === 'editorial' ? P.accentSoft : P.dark}"></div>
+          <div data-ppt="shape" style="position:absolute;left:56px;top:144px;width:452px;height:5px;background:${P.accent}"></div>
+          <div data-ppt="text" class="mono" style="position:absolute;left:88px;top:182px;font-size:13px;font-weight:700;letter-spacing:.12em;color:${P.accent}">01${heroBrand ? ' · ' + esc(heroBrand) : ''}</div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:88px;top:226px;width:388px;font-size:${heroDetail.length > 48 ? 22 : 26}px;font-weight:700;line-height:1.58;color:${style === 'editorial' ? P.ink : '#FFFFFF'}">${esc(heroDetail)}</div>
+          <div data-ppt="line" style="position:absolute;left:88px;top:572px;width:64px;height:2px;background:${P.accent}"></div>
           ${rightPts.map((pt, i) => {
-            const y = 134 + i * (cardH + gap);
-            const isLast = i === rightPts.length - 1;
+            const { brand, detail } = splitPeerLine(pt);
+            const y = 148 + i * step;
             return `
-              <div data-ppt="shape" style="position:absolute;left:534px;top:${y}px;width:690px;height:${cardH}px;border-radius:14px;background:${isLast ? P.accentSoft : P.card};border:1px solid ${isLast ? P.accent : P.line}"></div>
-              <div data-ppt="text" class="mono" style="position:absolute;left:564px;top:${y + Math.min(22, Math.round(cardH * 0.22))}px;font-size:13px;font-weight:700;color:${isLast ? P.accent : P.dark2}">0${i + 2}</div>
-              <div data-ppt="text" style="position:absolute;left:606px;top:${y + Math.min(20, Math.round(cardH * 0.2))}px;width:592px;font-size:${fontSz}px;font-weight:600;line-height:1.55;color:${P.ink}">${esc(pt)}</div>
+              ${i > 0 ? `<div data-ppt="line" style="position:absolute;left:552px;top:${y - 16}px;width:672px;height:1px;background:${P.line}"></div>` : ''}
+              <div data-ppt="text" class="serif" style="position:absolute;left:552px;top:${y + 6}px;font-size:28px;font-weight:700;color:${i === rightPts.length - 1 ? P.accent : P.dark2}">0${i + 2}</div>
+              ${brand
+                ? `<div data-ppt="text" class="serif" style="position:absolute;left:618px;top:${y + 10}px;width:606px;font-size:20px;font-weight:700;color:${P.ink}">${esc(brand)}</div>
+                   <div data-ppt="text" style="position:absolute;left:618px;top:${y + 44}px;width:606px;font-size:${fontSz}px;line-height:1.68;color:${P.mute}">${esc(detail)}</div>`
+                : `<div data-ppt="text" style="position:absolute;left:618px;top:${y + 12}px;width:606px;font-size:${fontSz}px;line-height:1.68;color:${P.ink}">${esc(detail)}</div>`}
             `;
           }).join('')}
           ${footerHtml(num)}
         </section>`;
       }
-      // Editorial / Consulting 2-column grid (renders ALL pts)
-      const rows = Math.max(1, Math.ceil(pts.length / 2));
-      const rowH = Math.min(220, Math.floor((490 - (rows - 1) * 18) / rows));
       return `<section class="slide" style="background:${P.bg}">
-        ${headerHtml(page.label || '需求回顾', page.title)}
-        ${pts.map((pt, i) => {
-          const col = i % 2, row = Math.floor(i / 2);
-          const x = 60 + col * 592, y = 152 + row * (rowH + 18);
-          return `
-            <div data-ppt="shape" style="position:absolute;left:${x}px;top:${y}px;width:568px;height:${rowH}px;background:${P.card};border:1px solid ${P.line}"></div>
-            <div data-ppt="shape" style="position:absolute;left:${x}px;top:${y}px;width:6px;height:${rowH}px;background:${i === 2 ? P.accent : P.dark}"></div>
-            <div data-ppt="text" class="mono" style="position:absolute;left:${x + 30}px;top:${y + 18}px;font-size:14px;font-weight:700;color:${i === 2 ? P.accent : P.dark}">0${i + 1}</div>
-            <div data-ppt="text" style="position:absolute;left:${x + 30}px;top:${y + 48}px;width:506px;font-size:${rows > 2 ? 14.5 : 17.5}px;line-height:1.6;color:${P.ink}">${esc(pt)}</div>
-          `;
-        }).join('')}
+        ${headerHtml(page.label || '课题解读', page.title)}
+        <div data-ppt="text" class="serif" style="position:absolute;left:56px;top:180px;width:1168px;font-size:24px;line-height:1.75;color:${P.ink}">${esc(pts[0] || '')}</div>
         ${footerHtml(num)}
       </section>`;
     }
 
-    // 4. TREND / INSIGHT — Chart ONLY when all percentages share the same scope/denominator; otherwise clean conclusion cards!
-    if (page.role === 'trend' || page.role === 'insight') {
+    // 4. TREND — Chart ONLY when all percentages share the same scope/denominator; otherwise clean conclusion cards!
+    if (page.role === 'trend') {
       slideTemplates[idx] = 'summary.list';
-      const metrics = extractPercentMetrics(pts);
+      // Structured "dimension · label value%：detail" entries can describe
+      // different questions. Only chart the repeated leading dimension.
+      // Keep the complete supporting text, including other dimensions.
+      const series = pts.map((point) => point.match(/^([^·：:]{1,16}?)\s*·\s*([^·：:%]{1,18}?)\s+(\d+(?:\.\d+)?)%\s*[：:]/u));
+      const grouped = series.length && series.every(Boolean);
+      const metrics = grouped
+        ? series.filter((match) => match[1] === series[0][1] && Number(match[3]) <= 100)
+          .slice(0, 4).map((match) => ({
+            value: Number(match[3]), label: match[2].trim(), isGrowth: /增速|同比|增长|环比|下降/u.test(match[2]),
+          }))
+        : extractPercentMetrics(pts);
       const sourceNote = (page.sources ?? []).map((s) => s.source).filter(Boolean).join(' · ');
       if (metrics.length >= 2) {
         if (style === 'editorial') {
@@ -400,7 +445,7 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
         return `<section class="slide" style="background:${P.bg}">
           ${headerHtml(page.label || '趋势洞察', page.title)}
           <div data-ppt="shape" style="position:absolute;left:56px;top:138px;width:714px;height:492px;border-radius:${style === 'bento' ? '14px' : '2px'};background:${P.card};border:1px solid ${P.line}"></div>
-          <div data-ppt="text" style="position:absolute;left:84px;top:162px;font-size:16px;font-weight:700;color:${P.ink}">${sameScopeRatios ? '关键指标对比（%）' : '关键趋势数据一览（%）'}</div>
+          <div data-ppt="text" style="position:absolute;left:84px;top:162px;font-size:16px;font-weight:700;color:${P.ink}">${grouped ? esc(series[0][1]) + '（%）' : sameScopeRatios ? '关键指标对比（%）' : '关键趋势数据一览（%）'}</div>
           ${metrics.map((m, i) => {
             const y = 228 + i * Math.min(96, Math.floor(300 / metrics.length));
             const barCol = i === 0 ? P.dark2 : i === metrics.length - 1 ? P.accent : '#2F6655';
@@ -446,14 +491,95 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
       </section>`;
     }
 
-    // 5. PEERS — 3-Column Comparison Cards + Bottom Takeaway Strip (zero fabricated "参考 1/2/3" titles!)
-    if (page.role === 'peers') {
+    // 4B. AUDIENCE — Big Stat Hero Editorial Board (Left auto-extracted KPI pull-numbers + Right hairline-separated scenario rows)
+    if (page.role === 'audience') {
       slideTemplates[idx] = 'summary.list';
+      const sourceNote = [...new Set((page.sources ?? []).map((s) => s.source).filter(Boolean))].join('、');
+      const heroPt = pts[0] || '';
+      const rightPts = pts.slice(1);
+      const stats = extractHeadlineStats(pts);
+      // Leave room for the CJK qualifier and the native percent glyph.
+      const statSize = Math.min(56, Math.floor(164 / Math.max(1, ...stats.map(({ value }) =>
+        [...value].reduce((w, ch) => w + (ch === '超' || ch === '%' ? 1 : 0.62), 0)))));
+      const availH = sourceNote ? 470 : 500;
+      const step = rightPts.length ? Math.floor(availH / rightPts.length) : availH;
+      const { brand: heroTitle, detail: heroBody } = splitPeerLine(heroPt);
+      return `<section class="slide" style="background:${P.bg}">
+        ${headerHtml(page.label || '人群与场景', page.title)}
+        ${rightPts.length ? `
+          <div data-ppt="shape" style="position:absolute;left:56px;top:142px;width:438px;height:${availH}px;background:${style === 'editorial' ? P.accentSoft : P.dark}"></div>
+          <div data-ppt="shape" style="position:absolute;left:56px;top:142px;width:438px;height:4px;background:${P.accent}"></div>
+          ${stats.length >= 2 ? `
+            <div data-ppt="text" class="serif" style="position:absolute;left:86px;top:172px;width:176px;white-space:nowrap;font-size:${statSize}px;font-weight:700;line-height:1;color:${P.accent}">${esc(stats[0].value)}</div>
+            <div data-ppt="text" style="position:absolute;left:86px;top:240px;width:176px;font-size:13.5px;line-height:1.45;color:${style === 'editorial' ? P.mute : '#BFD0C9'}">${esc(stats[0].caption)}</div>
+            <div data-ppt="line" style="position:absolute;left:270px;top:178px;width:1px;height:86px;background:${style === 'editorial' ? P.line : '#2C4A3F'}"></div>
+            <div data-ppt="text" class="serif" style="position:absolute;left:290px;top:172px;width:176px;white-space:nowrap;font-size:${statSize}px;font-weight:700;line-height:1;color:${style === 'editorial' ? P.ink : '#FFFFFF'}">${esc(stats[1].value)}</div>
+            <div data-ppt="text" style="position:absolute;left:290px;top:240px;width:178px;font-size:13.5px;line-height:1.45;color:${style === 'editorial' ? P.mute : '#BFD0C9'}">${esc(stats[1].caption)}</div>
+            <div data-ppt="line" style="position:absolute;left:86px;top:292px;width:378px;height:1px;background:${style === 'editorial' ? P.line : '#2C4A3F'}"></div>
+            ${heroTitle ? `<div data-ppt="text" class="serif" style="position:absolute;left:86px;top:318px;width:378px;font-size:21px;font-weight:700;color:${style === 'editorial' ? P.ink : '#FFFFFF'}">${esc(heroTitle)}</div>` : ''}
+            <div data-ppt="text" style="position:absolute;left:86px;top:${heroTitle ? 358 : 322}px;width:378px;font-size:15.5px;line-height:1.72;color:${style === 'editorial' ? P.ink : '#D7E4DF'}">${esc(heroBody)}</div>
+          ` : `
+            <div data-ppt="text" class="mono" style="position:absolute;left:86px;top:176px;font-size:12.5px;font-weight:700;color:${P.accent};letter-spacing:.12em">01 · 核心人群与痛点</div>
+            ${heroTitle ? `<div data-ppt="text" class="serif" style="position:absolute;left:86px;top:214px;width:378px;font-size:27px;font-weight:700;line-height:1.35;color:${style === 'editorial' ? P.ink : '#FFFFFF'}">${esc(heroTitle)}</div>` : ''}
+            <div data-ppt="text" style="position:absolute;left:86px;top:${heroTitle ? 286 : 222}px;width:378px;font-size:17px;line-height:1.78;color:${style === 'editorial' ? P.ink : '#E0EAE6'}">${esc(heroBody)}</div>
+          `}
+          ${rightPts.map((pt, i) => {
+            const { brand, detail } = splitPeerLine(pt);
+            const y = 148 + i * step;
+            return `
+              ${i > 0 ? `<div data-ppt="line" style="position:absolute;left:538px;top:${y - 14}px;width:686px;height:1px;background:${P.line}"></div>` : ''}
+              <div data-ppt="text" class="serif" style="position:absolute;left:538px;top:${y + 6}px;font-size:26px;font-weight:700;color:${P.accent}">0${i + 2}</div>
+              ${brand
+                ? `<div data-ppt="text" class="serif" style="position:absolute;left:600px;top:${y + 10}px;width:624px;font-size:20px;font-weight:700;color:${P.ink}">${esc(brand)}</div>
+                   <div data-ppt="text" style="position:absolute;left:600px;top:${y + 44}px;width:624px;font-size:${rightPts.length > 3 ? 14 : 15.5}px;line-height:1.68;color:${P.mute}">${esc(detail)}</div>`
+                : `<div data-ppt="text" style="position:absolute;left:600px;top:${y + 10}px;width:624px;font-size:${rightPts.length > 3 ? 14.5 : 16}px;line-height:1.68;color:${P.ink}">${esc(detail)}</div>`}
+            `;
+          }).join('')}
+        ` : `
+          <div data-ppt="text" class="serif" style="position:absolute;left:56px;top:186px;width:1168px;font-size:22px;line-height:1.75;color:${P.ink}">${esc(heroPt)}</div>
+        `}
+        ${sourceNote ? `<div data-ppt="text" style="position:absolute;left:56px;top:632px;width:1168px;font-size:11.5px;color:${P.mute}">来源：${esc(sourceNote)}</div>` : ''}
+        ${footerHtml(num)}
+      </section>`;
+    }
+
+    // 5. PEERS — Real Competitor Visual Matrix (when peerImages present) OR 3-Column Comparison Cards
+    if (page.role === 'peers') {
+      slideTemplates[idx] = pageImgs.length ? 'compare.lineup' : 'summary.list';
+      const stripColors = [P.dark2, P.accent, '#4A5550'];
+      if (pageImgs.length > 0) {
+        const count = Math.min(3, pageImgs.length);
+        const shownImgs = pageImgs.slice(0, count);
+        const bottomNote = pts.length > count ? pts.slice(count).join('；') : '';
+        const colW = Math.floor((1168 - (count - 1) * 20) / count);
+        const cardH = bottomNote ? 410 : 500;
+        const imgH = bottomNote ? 230 : 292;
+        return `<section class="slide" style="background:${P.bg}">
+          ${headerHtml(page.label || '同类参考', page.title)}
+          ${shownImgs.map((item, i) => {
+            const x = 56 + i * (colW + 20);
+            const pt = pts[i] || '';
+            const { brand, detail } = splitPeerLine(pt);
+            const caption = brand || item.fig.label || '';
+            return `
+              <div data-ppt="shape" style="position:absolute;left:${x}px;top:138px;width:${colW}px;height:${cardH}px;border-radius:${style === 'bento' ? '14px' : '2px'};background:${P.card};border:1px solid ${P.line}"></div>
+              <div data-ppt="shape" style="position:absolute;left:${x + 12}px;top:150px;width:${colW - 24}px;height:${imgH}px;border-radius:${style === 'bento' ? '10px' : '2px'};background:${P.soft}"></div>
+              ${imgTag(item.img, `position:absolute;left:${x + 18}px;top:156px;width:${colW - 36}px;height:${imgH - 12}px`, 'contain')}
+              ${caption ? `<div data-ppt="text" class="serif" style="position:absolute;left:${x + 20}px;top:${164 + imgH}px;width:${colW - 40}px;font-size:18px;font-weight:700;color:${P.ink}">${esc(caption)}</div>` : ''}
+              <div data-ppt="text" style="position:absolute;left:${x + 20}px;top:${(caption ? 196 : 168) + imgH}px;width:${colW - 40}px;font-size:13.5px;line-height:1.55;color:${P.mute}">${esc(detail)}</div>
+            `;
+          }).join('')}
+          ${bottomNote ? `
+            <div data-ppt="shape" style="position:absolute;left:56px;top:566px;width:1168px;height:80px;border-radius:${style === 'bento' ? '12px' : '2px'};background:${style === 'editorial' ? P.accentSoft : P.dark2}"></div>
+            <div data-ppt="text" style="position:absolute;left:84px;top:586px;width:1112px;font-size:15px;font-weight:600;line-height:1.55;color:${style === 'editorial' ? P.ink : '#FFFFFF'}">${esc(bottomNote)}</div>
+          ` : ''}
+          ${footerHtml(num)}
+        </section>`;
+      }
       const mainPeers = pts.slice(0, Math.min(3, pts.length));
       const bottomNote = pts.length > 3 ? pts.slice(3).join('；') : '';
       const cols = Math.max(1, mainPeers.length);
       const colW = Math.floor((1168 - (cols - 1) * 20) / cols);
-      const stripColors = [P.dark2, P.accent, '#4A5550'];
       const cardH = bottomNote ? 378 : 486;
       return `<section class="slide" style="background:${P.bg}">
         ${headerHtml(page.label || '同类参考', page.title)}
@@ -485,6 +611,84 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
       </section>`;
     }
 
+    // 5B. INSIGHT — Left-to-Right Visual Convergence Diagram (Left evidence pillars ──▶ Right Hero Opportunity Synthesis!)
+    if (page.role === 'insight') {
+      slideTemplates[idx] = 'summary.list';
+      const hasSynthesis = pts.length >= 2;
+      const inputs = hasSynthesis ? pts.slice(0, pts.length - 1) : pts;
+      const synthPt = hasSynthesis ? pts[pts.length - 1] : '';
+      const { brand: synthBrand, detail: synthBody } = splitPeerLine(synthPt);
+      const step = Math.min(168, Math.floor(492 / Math.max(1, inputs.length)));
+      const firstMidY = 148 + Math.round(step * 0.42);
+      const lastMidY = 148 + (inputs.length - 1) * step + Math.round(step * 0.42);
+      const centerMidY = Math.round((firstMidY + lastMidY) / 2);
+      return `<section class="slide" style="background:${P.bg}">
+        ${headerHtml(page.label || '破题洞察', page.title)}
+        ${hasSynthesis ? `
+          ${inputs.map((pt, i) => {
+            const { brand, detail } = splitPeerLine(pt);
+            const y = 148 + i * step;
+            const midY = y + Math.round(step * 0.42);
+            return `
+              ${i > 0 ? `<div data-ppt="line" style="position:absolute;left:56px;top:${y - 12}px;width:584px;height:1px;background:${P.line}"></div>` : ''}
+              <div data-ppt="text" class="serif" style="position:absolute;left:56px;top:${y + 6}px;font-size:28px;font-weight:700;color:${P.accent}">0${i + 1}</div>
+              ${brand
+                ? `<div data-ppt="text" class="serif" style="position:absolute;left:116px;top:${y + 10}px;width:518px;font-size:22px;font-weight:700;color:${P.ink}">${esc(brand)}</div>
+                   <div data-ppt="text" style="position:absolute;left:116px;top:${y + 46}px;width:518px;font-size:${inputs.length > 3 ? 14.5 : 16.5}px;line-height:1.68;color:${P.mute}">${esc(detail)}</div>`
+                : `<div data-ppt="text" style="position:absolute;left:116px;top:${y + 12}px;width:518px;font-size:16.5px;line-height:1.68;color:${P.ink}">${esc(detail)}</div>`}
+              <div data-ppt="line" style="position:absolute;left:648px;top:${midY}px;width:34px;height:1.5px;background:${P.accent}"></div>
+            `;
+          }).join('')}
+          ${inputs.length > 1 ? `<div data-ppt="line" style="position:absolute;left:682px;top:${firstMidY}px;width:1.5px;height:${Math.max(2, lastMidY - firstMidY)}px;background:${P.accent}"></div>` : ''}
+          <div data-ppt="line" style="position:absolute;left:682px;top:${centerMidY}px;width:36px;height:2px;background:${P.accent}"></div>
+          <div data-ppt="text" style="position:absolute;left:714px;top:${centerMidY - 10}px;font-size:14px;color:${P.accent}">▶︎</div>
+          <div data-ppt="shape" style="position:absolute;left:736px;top:144px;width:488px;height:498px;background:${style === 'editorial' ? P.accentSoft : P.dark}"></div>
+          <div data-ppt="shape" style="position:absolute;left:736px;top:144px;width:488px;height:5px;background:${P.accent}"></div>
+          <div data-ppt="text" class="mono" style="position:absolute;left:772px;top:192px;font-size:13px;font-weight:700;letter-spacing:.14em;color:${P.accent}">${esc(synthBrand || '核心破题机会')}</div>
+          <div data-ppt="shape" style="position:absolute;left:772px;top:226px;width:48px;height:3px;background:${P.accent}"></div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:772px;top:266px;width:416px;font-size:${synthBody.length > 52 ? 25 : 29}px;font-weight:700;line-height:1.62;color:${style === 'editorial' ? P.ink : '#FFFFFF'}">${esc(synthBody)}</div>
+        ` : `
+          <div data-ppt="text" class="serif" style="position:absolute;left:56px;top:200px;width:1168px;font-size:26px;line-height:1.7;color:${P.ink}">${esc(pts[0] || '')}</div>
+        `}
+        ${footerHtml(num)}
+      </section>`;
+    }
+
+    // 7B. OVERVIEW — 3-Column Strategic Decision Matrix (tonal header monoliths + crisp positioning copy + dark portfolio strip, zero dead space!)
+    if (page.role === 'overview') {
+      slideTemplates[idx] = 'summary.list';
+      const dirs = pts.slice(0, Math.min(3, pts.length));
+      const summary = pts.length > 3 ? pts.slice(3).join('；') : '';
+      const cols = Math.max(1, dirs.length);
+      const colW = Math.floor((1168 - (cols - 1) * 28) / cols);
+      const headBg = [P.dark, '#E7E3D9', '#E7E3D9'];
+      const headFg = ['#FFFFFF', P.ink, P.ink];
+      const numCol = [P.accent, P.dark2, '#4A665A'];
+      const bodyH = summary ? 186 : 264;
+      const summaryTop = 142 + 132 + bodyH + 26;
+      return `<section class="slide" style="background:${P.bg}">
+        ${headerHtml(page.label || '创意方向总览', page.title)}
+        ${dirs.map((pt, i) => {
+          const { brand, detail } = splitPeerLine(pt);
+          const x = 56 + i * (colW + 28);
+          return `
+            <div data-ppt="shape" style="position:absolute;left:${x}px;top:142px;width:${colW}px;height:132px;background:${headBg[i % 3]}"></div>
+            <div data-ppt="shape" style="position:absolute;left:${x}px;top:142px;width:${colW}px;height:4px;background:${numCol[i % 3]}"></div>
+            <div data-ppt="text" class="mono" style="position:absolute;left:${x + 24}px;top:164px;font-size:12.5px;font-weight:700;letter-spacing:.12em;color:${numCol[i % 3]}">DIRECTION 0${i + 1}</div>
+            <div data-ppt="text" class="serif" style="position:absolute;left:${x + 24}px;top:196px;width:${colW - 48}px;font-size:28px;font-weight:700;line-height:1.28;color:${headFg[i % 3]}">${esc(brand || '方向 ' + (i + 1))}</div>
+            <div data-ppt="shape" style="position:absolute;left:${x}px;top:274px;width:${colW}px;height:${bodyH}px;background:#FFFFFF;border-bottom:1px solid ${P.line}"></div>
+            <div data-ppt="text" style="position:absolute;left:${x + 24}px;top:300px;width:${colW - 48}px;font-size:17.5px;line-height:1.8;color:${P.ink}">${esc(detail)}</div>
+          `;
+        }).join('')}
+        ${summary ? `
+          <div data-ppt="shape" style="position:absolute;left:56px;top:${summaryTop}px;width:1168px;height:96px;background:${style === 'editorial' ? P.accentSoft : P.dark2}"></div>
+          <div data-ppt="shape" style="position:absolute;left:56px;top:${summaryTop}px;width:5px;height:96px;background:${P.accent}"></div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:86px;top:${summaryTop + 32}px;width:1112px;font-size:17.5px;font-weight:700;line-height:1.55;color:${style === 'editorial' ? P.ink : '#FFFFFF'}">${esc(summary)}</div>
+        ` : ''}
+        ${footerHtml(num)}
+      </section>`;
+    }
+
     // 6. STRATEGY — Dramatic Anchor Slide
     if (page.role === 'strategy') {
       slideTemplates[idx] = 'summary.statement';
@@ -498,76 +702,109 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
       </section>`;
     }
 
-    // 7. EXECUTION — Full-width clean numbered execution cards (zero hardcoded poster wireframe!)
+    // 7. EXECUTION — Architectural Multi-Column Blueprint Grid (horizontal columns separated by vertical hairlines!)
     if (page.role === 'execution') {
       slideTemplates[idx] = 'summary.list';
-      const gap = pts.length > 4 ? 12 : 16;
-      const cardH = Math.min(126, Math.floor((498 - (Math.max(1, pts.length) - 1) * gap) / Math.max(1, pts.length)));
+      const cols = Math.max(1, Math.min(4, pts.length));
+      const colW = Math.floor((1168 - (cols - 1) * 32) / cols);
       return `<section class="slide" style="background:${P.bg}">
-        ${headerHtml(page.label || '执行展开', page.title)}
-        ${pts.map((pt, i) => {
-          const y = 148 + i * (cardH + gap);
-          const isFirst = style === 'bento' && i === 0;
+        ${headerHtml(page.label || '视觉与信息总法则', page.title)}
+        ${pts.slice(0, 4).map((pt, i) => {
+          const { brand, detail } = splitPeerLine(pt);
+          const x = 56 + i * (colW + 32);
           return `
-            <div data-ppt="shape" style="position:absolute;left:56px;top:${y}px;width:1168px;height:${cardH}px;border-radius:${style === 'bento' ? '12px' : '2px'};background:${isFirst ? P.dark2 : P.card};border:1px solid ${isFirst ? P.dark2 : P.line}"></div>
-            <div data-ppt="text" class="mono" style="position:absolute;left:88px;top:${y + Math.round((cardH - 26) / 2)}px;font-size:20px;font-weight:700;color:${P.accent}">0${i + 1}</div>
-            <div data-ppt="text" style="position:absolute;left:156px;top:${y + Math.max(12, Math.round((cardH - 28) / 2))}px;width:1032px;font-size:${pts.length > 4 ? 15 : 17.5}px;line-height:1.55;color:${isFirst ? '#FFFFFF' : P.ink}">${esc(pt)}</div>
+            ${i > 0 ? `<div data-ppt="line" style="position:absolute;left:${x - 16}px;top:164px;width:1px;height:444px;background:${P.line}"></div>` : ''}
+            <div data-ppt="text" class="serif" style="position:absolute;left:${x}px;top:168px;font-size:46px;font-weight:700;line-height:1;color:${i === 0 ? P.accent : P.dark2}">0${i + 1}</div>
+            <div data-ppt="shape" style="position:absolute;left:${x}px;top:228px;width:36px;height:3px;background:${i === 0 ? P.accent : P.line}"></div>
+            ${brand
+              ? `<div data-ppt="text" class="serif" style="position:absolute;left:${x}px;top:250px;width:${colW}px;font-size:21px;font-weight:700;line-height:1.35;color:${P.ink}">${esc(brand)}</div>
+                 <div data-ppt="text" style="position:absolute;left:${x}px;top:308px;width:${colW}px;font-size:${cols >= 4 ? 14.5 : 16}px;line-height:1.75;color:${P.mute}">${esc(detail)}</div>`
+              : `<div data-ppt="text" style="position:absolute;left:${x}px;top:256px;width:${colW}px;font-size:${cols >= 4 ? 15 : 17}px;line-height:1.75;color:${P.ink}">${esc(detail)}</div>`}
           `;
         }).join('')}
         ${footerHtml(num)}
       </section>`;
     }
 
-    // 8. DIRECTION — High-impact split layout honoring imageSide (matches layout-pages.mjs alternating default: 左 first!)
+    // 8. DIRECTION — Art-Directed Editorial Split Spread (clean matted artwork + bold slogan lockup + borderless hairline rationale)
     if (page.role === 'direction') {
       const side = page.imageSide || (directionCounter++ % 2 === 0 ? '左' : '右');
       const imgOnLeft = side === '左';
       slideTemplates[idx] = imgOnLeft ? 'design.half' : 'design.halfR';
       const imgX = imgOnLeft ? 56 : 756;
-      const txtX = imgOnLeft ? 556 : 56;
+      const txtX = imgOnLeft ? 560 : 56;
       const mainImg = pageImgs[0]?.img;
       const copyPts = pts.filter((p) => /^(?:主标|副标) · /u.test(p));
       const detailPts = pts.filter((p) => !/^(?:主标|副标) · /u.test(p));
-      const topBase = copyPts.length ? 338 : 196;
-      const availH = 650 - topBase;
-      const detailGap = detailPts.length > 3 ? 10 : 14;
-      const detailH = detailPts.length
-        ? Math.min(148, Math.floor((availH - (detailPts.length - 1) * detailGap) / detailPts.length))
-        : 0;
+      const topBase = copyPts.length ? 344 : 196;
+      const step = detailPts.length ? Math.min(148, Math.floor((646 - topBase) / detailPts.length)) : 0;
       const dirEyebrow = [page.chapter, page.label].filter(Boolean).join(' · ') || '方向阐述';
       return `<section class="slide" style="background:${P.bg}">
-        <div data-ppt="text" class="mono" style="position:absolute;left:${txtX}px;top:38px;font-size:12px;font-weight:700;color:${P.accent};letter-spacing:.1em">${esc(dirEyebrow)}</div>
-        <div data-ppt="text" class="serif" style="position:absolute;left:${txtX}px;top:76px;width:668px;font-size:44px;font-weight:700;line-height:1.22;color:${P.ink}">${esc(page.title)}</div>
+        <div data-ppt="shape" style="position:absolute;left:${txtX}px;top:44px;width:28px;height:3px;background:${P.accent}"></div>
+        <div data-ppt="text" class="mono" style="position:absolute;left:${txtX + 38}px;top:37px;font-size:11.5px;font-weight:700;color:${P.mute};letter-spacing:.12em">${esc(dirEyebrow)}</div>
+        <div data-ppt="text" class="serif" style="position:absolute;left:${txtX}px;top:76px;width:664px;font-size:44px;font-weight:700;line-height:1.2;color:${P.ink}">${esc(page.title)}</div>
         ${copyPts.length ? `
-          <div data-ppt="shape" style="position:absolute;left:${txtX}px;top:186px;width:668px;height:132px;border-radius:${style === 'bento' ? '12px' : '2px'};background:${style === 'editorial' ? P.accentSoft : P.dark2}"></div>
-          <div data-ppt="text" style="position:absolute;left:${txtX + 26}px;top:208px;width:616px;font-size:17px;line-height:1.68;color:${style === 'editorial' ? P.ink : '#FFFFFF'}">${esc(copyPts.join('\n'))}</div>
+          <div data-ppt="shape" style="position:absolute;left:${txtX}px;top:186px;width:664px;height:132px;background:${style === 'editorial' ? P.accentSoft : P.dark}"></div>
+          <div data-ppt="shape" style="position:absolute;left:${txtX}px;top:186px;width:5px;height:132px;background:${P.accent}"></div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:${txtX + 28}px;top:210px;width:610px;font-size:18px;font-weight:700;line-height:1.7;color:${style === 'editorial' ? P.ink : '#FFFFFF'}">${esc(copyPts.join('\n'))}</div>
         ` : ''}
         ${detailPts.map((pt, i) => {
-          const y = topBase + i * (detailH + detailGap);
+          const { brand, detail } = splitPeerLine(pt);
+          const y = topBase + i * step;
           return `
-            <div data-ppt="shape" style="position:absolute;left:${txtX}px;top:${y}px;width:668px;height:${detailH}px;border-radius:${style === 'bento' ? '12px' : '2px'};background:${P.card};border:1px solid ${P.line}"></div>
-            <div data-ppt="text" style="position:absolute;left:${txtX + 26}px;top:${y + Math.min(18, Math.round(detailH * 0.18))}px;width:616px;font-size:${detailPts.length > 3 ? 13.5 : 15.5}px;line-height:1.58;color:${P.ink}">${esc(pt)}</div>
+            ${i > 0 ? `<div data-ppt="line" style="position:absolute;left:${txtX}px;top:${y - 12}px;width:664px;height:1px;background:${P.line}"></div>` : ''}
+            ${brand
+              ? `<div data-ppt="text" class="serif" style="position:absolute;left:${txtX}px;top:${y + 6}px;width:664px;font-size:18px;font-weight:700;color:${P.ink}">${esc(brand)}</div>
+                 <div data-ppt="text" style="position:absolute;left:${txtX}px;top:${y + 38}px;width:664px;font-size:${detailPts.length > 3 ? 13.5 : 15}px;line-height:1.65;color:${P.mute}">${esc(detail)}</div>`
+              : `<div data-ppt="text" style="position:absolute;left:${txtX}px;top:${y + 8}px;width:664px;font-size:${detailPts.length > 3 ? 14 : 15.5}px;line-height:1.68;color:${P.ink}">${esc(detail)}</div>`}
           `;
         }).join('')}
         ${mainImg ? `
-          <div data-ppt="shape" style="position:absolute;left:${imgX}px;top:44px;width:468px;height:612px;border-radius:${style === 'bento' ? '14px' : '2px'};background:${P.soft};border:1px solid ${P.line}"></div>
-          ${imgTag(mainImg, `position:absolute;left:${imgX + 14}px;top:58px;width:440px;height:584px`, 'contain')}
+          <div data-ppt="shape" style="position:absolute;left:${imgX}px;top:40px;width:468px;height:622px;background:#FFFFFF;border:1px solid ${P.line}"></div>
+          ${imgTag(mainImg, `position:absolute;left:${imgX + 12}px;top:52px;width:444px;height:598px`, 'contain')}
         ` : ''}
         ${footerHtml(num)}
       </section>`;
     }
 
-    // 9. WORK — Museum exhibition single artwork showcase (honors Case B 'gallery' refinement!)
+    // 9. WORK — 3-Stage Curated Art Exhibition (each direction gets a distinct tonal & compositional stage to break visual monotony!)
     if (page.role === 'work') {
       slideTemplates[idx] = 'upload.framed';
       const mainImg = pageImgs[0]?.img;
       const figId = page.figures?.[0] || '';
-      const dark = style !== 'editorial';
       const galleryMode = refinements.includes('gallery');
+      const displayTitle = esc(page.title).replace(/ · ([^·]{1,8})$/u, '<br>$1');
+      const variant = galleryMode ? 0 : (workCounter++ % 3);
+      if (variant === 1 && style !== 'consulting') {
+        // Stage B: Warm Editorial Paper Gallery — unboxed full-height artwork directly on linen stage + minimalist curatorial placard
+        return `<section class="slide" style="background:#EAE5DA;color:${P.ink}">
+          ${mainImg ? imgTag(mainImg, 'position:absolute;left:84px;top:36px;width:696px;height:636px', 'contain') : ''}
+          <div data-ppt="text" class="serif" style="position:absolute;left:836px;top:156px;font-size:64px;font-weight:700;line-height:1;color:${P.accent}">02</div>
+          <div data-ppt="shape" style="position:absolute;left:836px;top:236px;width:48px;height:3px;background:${P.accent}"></div>
+          <div data-ppt="text" class="mono" style="position:absolute;left:836px;top:256px;font-size:12px;font-weight:700;color:${P.mute};letter-spacing:.12em">${esc(page.label || '成品展示')}</div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:836px;top:294px;width:384px;font-size:32px;font-weight:700;line-height:1.38;color:${P.ink}">${displayTitle}</div>
+          ${pts.length ? `<div data-ppt="text" style="position:absolute;left:836px;top:436px;width:384px;font-size:14.5px;line-height:1.72;color:${P.mute}">${esc(pts.join(' · '))}</div>` : ''}
+          ${footerHtml(num, false)}
+        </section>`;
+      }
+      if (variant === 2 && style !== 'editorial') {
+        // Stage C: Deep Pine Atmospheric Stage — unboxed full-height artwork on right + minimalist left curatorial placard
+        return `<section class="slide" style="background:${P.dark2};color:#fff">
+          <div data-ppt="text" class="serif" style="position:absolute;left:72px;top:156px;font-size:64px;font-weight:700;line-height:1;color:${P.accent}">03</div>
+          <div data-ppt="shape" style="position:absolute;left:72px;top:236px;width:48px;height:3px;background:${P.accent}"></div>
+          <div data-ppt="text" class="mono" style="position:absolute;left:72px;top:256px;font-size:12px;font-weight:700;color:${P.accent};letter-spacing:.12em">${esc(page.label || '成品展示')}</div>
+          <div data-ppt="text" class="serif" style="position:absolute;left:72px;top:294px;width:384px;font-size:32px;font-weight:700;line-height:1.38;color:#FFFFFF">${displayTitle}</div>
+          ${pts.length ? `<div data-ppt="text" style="position:absolute;left:72px;top:436px;width:384px;font-size:14.5px;line-height:1.72;color:#C4D4CE">${esc(pts.join(' · '))}</div>` : ''}
+          ${mainImg ? imgTag(mainImg, 'position:absolute;left:500px;top:36px;width:696px;height:636px', 'contain') : ''}
+          ${footerHtml(num, true)}
+        </section>`;
+      }
+      // Stage A (or Case B 'gallery'): Deep Museum Gallery centered showcase
+      const dark = style !== 'editorial';
       return `<section class="slide" style="background:${dark ? P.dark : P.bg};color:${dark ? '#fff' : P.ink}">
         <div data-ppt="text" class="mono" style="position:absolute;left:56px;top:30px;font-size:12px;font-weight:700;color:${P.accent};letter-spacing:.1em">${esc(page.label || '成品展示')}</div>
-        ${figId ? `<div data-ppt="text" class="mono" style="position:absolute;left:192px;top:30px;font-size:12px;font-weight:700;color:${dark ? '#8FA39C' : P.mute};letter-spacing:.1em">${esc(figId)}</div>` : ''}
-        <div data-ppt="text" class="serif" style="position:absolute;right:56px;top:24px;font-size:24px;font-weight:700;color:${dark ? '#FFFFFF' : P.ink}">${esc(page.title)}</div>
+        ${galleryMode && figId ? `<div data-ppt="text" class="mono" style="position:absolute;left:192px;top:30px;font-size:12px;font-weight:700;color:${dark ? '#8FA39C' : P.mute};letter-spacing:.1em">${esc(figId)}</div>` : ''}
+        <div data-ppt="text" class="serif" style="position:absolute;right:56px;top:24px;font-size:24px;width:888px;text-align:right;font-weight:700;color:${dark ? '#FFFFFF' : P.ink}">${esc(page.title)}</div>
         ${galleryMode && figId ? `
           <div data-ppt="shape" style="position:absolute;left:56px;top:324px;width:190px;height:72px;border-radius:4px;background:${dark ? '#182A24' : P.card};border:1px solid ${P.accent}"></div>
           <div data-ppt="text" class="mono" style="position:absolute;left:72px;top:348px;width:160px;font-size:14px;font-weight:700;color:${dark ? '#FFFFFF' : P.ink}">${esc(figId + ' · 采用原图')}</div>
@@ -577,11 +814,42 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
           <div data-ppt="shape" style="position:absolute;left:298px;top:88px;width:684px;height:556px;border-radius:2px;background:${dark ? '#182A24' : P.card};border:1px solid ${dark ? '#FFFFFF' : P.line}"></div>
           ${imgTag(mainImg, 'position:absolute;left:314px;top:104px;width:652px;height:524px', 'contain')}
         ` : `
-          <div data-ppt="shape" style="position:absolute;left:160px;top:74px;width:960px;height:590px;border-radius:${style === 'bento' ? '14px' : '2px'};background:${dark ? '#182A24' : P.card};border:1px solid ${dark ? '#2D483E' : P.line}"></div>
-          ${imgTag(mainImg, 'position:absolute;left:180px;top:90px;width:920px;height:558px', 'contain')}
+          <div data-ppt="shape" style="position:absolute;left:156px;top:72px;width:968px;height:592px;background:transparent;border:1px solid ${dark ? '#2D483E' : P.line}"></div>
+          ${imgTag(mainImg, 'position:absolute;left:176px;top:88px;width:928px;height:560px', 'contain')}
         `) : ''}
         ${pts.length ? `<div data-ppt="text" style="position:absolute;left:56px;top:672px;width:1168px;font-size:12.5px;color:${dark ? '#B8C9C2' : P.mute}">${esc(pts.join(' · '))}</div>` : ''}
         ${footerHtml(num, dark)}
+      </section>`;
+    }
+
+    // 9B. BREAKDOWN — Art Director's Precision Spec Sheet (unboxed artwork + 3 zonal callout leader dots & lines, zero orphan chars!)
+    if (page.role === 'breakdown') {
+      slideTemplates[idx] = pageImgs.length ? 'design.half' : 'summary.list';
+      const mainImg = pageImgs[0]?.img;
+      const rightX = mainImg ? 548 : 56;
+      const rightW = mainImg ? 672 : 1168;
+      const step = pts.length ? Math.min(172, Math.floor(500 / pts.length)) : 172;
+      return `<section class="slide" style="background:${P.bg}">
+        ${headerHtml(page.label || '设计拆解', page.title)}
+        ${mainImg ? imgTag(mainImg, 'position:absolute;left:56px;top:134px;width:436px;height:530px', 'contain') : ''}
+        ${pts.map((pt, i) => {
+          const { brand, detail } = splitPeerLine(pt);
+          const y = 148 + i * step;
+          const leaderY = y + 22;
+          return `
+            ${mainImg ? `
+              <div data-ppt="shape" style="position:absolute;left:492px;top:${leaderY - 4}px;width:8px;height:8px;border-radius:4px;background:${P.accent}"></div>
+              <div data-ppt="line" style="position:absolute;left:500px;top:${leaderY}px;width:38px;height:1.5px;background:${P.accent}"></div>
+            ` : ''}
+            ${i > 0 ? `<div data-ppt="line" style="position:absolute;left:${rightX}px;top:${y - 14}px;width:${rightW}px;height:1px;background:${P.line}"></div>` : ''}
+            <div data-ppt="text" class="serif" style="position:absolute;left:${rightX}px;top:${y + 6}px;font-size:26px;font-weight:700;color:${P.accent}">0${i + 1}</div>
+            ${brand
+              ? `<div data-ppt="text" class="serif" style="position:absolute;left:${rightX + 56}px;top:${y + 8}px;width:${rightW - 56}px;font-size:20px;font-weight:700;color:${P.ink}">${esc(brand)}</div>
+                 <div data-ppt="text" style="position:absolute;left:${rightX + 56}px;top:${y + 42}px;width:${rightW - 56}px;font-size:${pts.length > 3 ? 14 : 15.5}px;line-height:1.72;color:${P.mute}">${esc(detail)}</div>`
+              : `<div data-ppt="text" style="position:absolute;left:${rightX + 56}px;top:${y + 10}px;width:${rightW - 56}px;font-size:${pts.length > 3 ? 14.5 : 16}px;line-height:1.72;color:${P.ink}">${esc(detail)}</div>`}
+          `;
+        }).join('')}
+        ${footerHtml(num)}
       </section>`;
     }
 
@@ -598,7 +866,7 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
       const frameH = pts.length ? 556 : 584;
       return `<section class="slide" style="background:${dark ? P.dark : P.bg};color:${dark ? '#fff' : P.ink}">
         <div data-ppt="text" class="mono" style="position:absolute;left:48px;top:28px;font-size:12px;font-weight:700;color:${P.accent};letter-spacing:.1em">${esc(page.label || '延展与样机')}</div>
-        <div data-ppt="text" class="serif" style="position:absolute;right:48px;top:22px;font-size:22px;font-weight:700;color:${dark ? '#FFFFFF' : P.ink}">${esc(page.title)}</div>
+        <div data-ppt="text" class="serif" style="position:absolute;right:48px;top:22px;font-size:22px;width:888px;text-align:right;font-weight:700;color:${dark ? '#FFFFFF' : P.ink}">${esc(page.title)}</div>
         ${gallery.map((item, k) => {
           const x = startX + k * (cardW + gap);
           return `
@@ -626,7 +894,7 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
           const dirTitle = copyByDir.get(item.fig.direction)?.main || item.fig.direction;
           const desc = pts[i] || '';
           return `
-            ${style !== 'editorial' ? `<div data-ppt="shape" style="position:absolute;left:${x}px;top:138px;width:${colW}px;height:${cardH}px;border-radius:${style === 'bento' ? '14px' : '2px'};background:${P.card};border:${i === 0 ? '2px solid ' + P.accent : '1px solid ' + P.line}"></div>` : ''}
+            ${style !== 'editorial' ? `<div data-ppt="shape" style="position:absolute;left:${x}px;top:138px;width:${colW}px;height:${cardH}px;border-radius:${style === 'bento' ? '14px' : '2px'};background:${P.card};border:1px solid ${P.line}"></div>` : ''}
             ${imgTag(item.img, `position:absolute;left:${x + 16}px;top:152px;width:${colW - 32}px;height:${imgH}px`, 'contain')}
             <div data-ppt="line" style="position:absolute;left:${x + 16}px;top:${166 + imgH}px;width:${colW - 32}px;height:1px;background:${style === 'editorial' ? P.ink : P.line}"></div>
             <div data-ppt="text" class="serif" style="position:absolute;left:${x + 18}px;top:${178 + imgH}px;width:${colW - 36}px;font-size:18px;font-weight:700;color:${P.ink}">${esc(dirTitle)}</div>
@@ -641,9 +909,39 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
       </section>`;
     }
 
-    // 12. DECISION — Clean numbered action cards (ALL pts preserved!)
+    // 12. DECISION — Horizontal 4A Rollout Timeline (Step 01 highlighted in warm gold with label ABOVE node & clean inter-node connectors!)
     if (page.role === 'decision') {
       slideTemplates[idx] = 'summary.list';
+      if (pts.length >= 2 && pts.length <= 4) {
+        const cols = pts.length;
+        const colW = Math.floor((1168 - (cols - 1) * 32) / cols);
+        const railY = 240;
+        return `<section class="slide" style="background:${P.bg}">
+          ${headerHtml(page.label || '落地深化与推进', page.title)}
+          ${pts.map((pt, i) => {
+            const { brand, detail } = splitPeerLine(pt);
+            const x = 56 + i * (colW + 32);
+            const isNow = i === 0;
+            const segW = colW + 32 - 64;
+            return `
+              ${i < cols - 1 ? `<div data-ppt="line" style="position:absolute;left:${x + 56}px;top:${railY}px;width:${segW}px;height:2px;background:${isNow ? P.accent : P.line}"></div>` : ''}
+              ${isNow ? `<div data-ppt="text" class="mono" style="position:absolute;left:${x}px;top:${railY - 52}px;font-size:12px;font-weight:700;letter-spacing:.12em;color:${P.accent}">当前决策点</div>` : ''}
+              <div data-ppt="shape" style="position:absolute;left:${x}px;top:${railY - 24}px;width:48px;height:48px;border-radius:24px;background:${isNow ? P.accent : P.dark}"></div>
+              <div data-ppt="text" class="mono" style="position:absolute;left:${x}px;top:${railY - 12}px;width:48px;text-align:center;font-size:16px;font-weight:700;color:#FFFFFF">0${i + 1}</div>
+              ${isNow ? `
+                <div data-ppt="shape" style="position:absolute;left:${x}px;top:292px;width:${colW}px;height:244px;background:#FFFFFF;border-top:3px solid ${P.accent}"></div>
+              ` : `
+                <div data-ppt="line" style="position:absolute;left:${x}px;top:292px;width:${colW}px;height:1px;background:${P.line}"></div>
+              `}
+              ${brand
+                ? `<div data-ppt="text" class="serif" style="position:absolute;left:${x + (isNow ? 24 : 0)}px;top:322px;width:${colW - (isNow ? 48 : 0)}px;font-size:23px;font-weight:700;line-height:1.35;color:${isNow ? P.ink : P.dark2}">${esc(brand)}</div>
+                   <div data-ppt="text" style="position:absolute;left:${x + (isNow ? 24 : 0)}px;top:376px;width:${colW - (isNow ? 48 : 0)}px;font-size:16px;line-height:1.8;color:${P.mute}">${esc(detail)}</div>`
+                : `<div data-ppt="text" style="position:absolute;left:${x + (isNow ? 24 : 0)}px;top:324px;width:${colW - (isNow ? 48 : 0)}px;font-size:17px;line-height:1.8;color:${P.ink}">${esc(detail)}</div>`}
+            `;
+          }).join('')}
+          ${footerHtml(num)}
+        </section>`;
+      }
       const gap = pts.length > 5 ? 10 : 14;
       const rowH = Math.min(110, Math.floor((500 - (Math.max(1, pts.length) - 1) * gap) / Math.max(1, pts.length)));
       return `<section class="slide" style="background:${P.bg}">
@@ -651,9 +949,9 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
         ${pts.map((pt, i) => {
           const y = 148 + i * (rowH + gap);
           return `
-            <div data-ppt="shape" style="position:absolute;left:56px;top:${y}px;width:1168px;height:${rowH}px;border-radius:${style === 'bento' ? '12px' : '2px'};background:${P.card};border:1px solid ${P.line}"></div>
-            <div data-ppt="text" class="mono" style="position:absolute;left:84px;top:${y + Math.round((rowH - 28) / 2)}px;font-size:${pts.length > 5 ? 18 : 24}px;font-weight:700;color:${P.accent}">0${i + 1}</div>
-            <div data-ppt="text" style="position:absolute;left:150px;top:${y + Math.max(10, Math.round((rowH - 26) / 2))}px;width:1040px;font-size:${pts.length > 5 ? 14 : 16.5}px;line-height:1.45;color:${P.ink}">${esc(pt)}</div>
+            <div data-ppt="line" style="position:absolute;left:56px;top:${y}px;width:1168px;height:1px;background:${P.line}"></div>
+            <div data-ppt="text" class="serif" style="position:absolute;left:56px;top:${y + 18}px;font-size:22px;font-weight:700;color:${P.accent}">0${i + 1}</div>
+            <div data-ppt="text" style="position:absolute;left:118px;top:${y + 20}px;width:1100px;font-size:${pts.length > 5 ? 14 : 16.5}px;line-height:1.5;color:${P.ink}">${esc(pt)}</div>
           `;
         }).join('')}
         ${footerHtml(num)}
@@ -701,6 +999,8 @@ function buildHtmlSlides({ title, plan, imageByName, style, theme }) {
   .slide { width: 1280px; height: 720px; position: relative; overflow: hidden; display: none; }
   .serif { font-family: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif; }
   .mono { font-family: "Menlo", "IBM Plex Mono", monospace; }
+  .nowrap { white-space: nowrap; }
+  [data-ppt="text"] { text-wrap: pretty; }
   .deck-chrome { position: fixed; right: 22px; bottom: 18px; z-index: 99; display: flex; align-items: center; gap: 8px; }
   .deck-chrome button { padding: 7px 14px; border: 1px solid rgba(255,255,255,.28); background: rgba(15,24,20,.78); color: #fff; cursor: pointer; font-size: 12px; border-radius: 6px; backdrop-filter: blur(8px); }
   .deck-chrome span { color: rgba(255,255,255,.85); font: 12px Menlo, monospace; padding: 0 6px; }
@@ -714,6 +1014,11 @@ ${slideHtmls.join('\n')}
   <button type="button" onclick="go(1)">下一页 →</button>
 </div>
 <script>
+  const sources = new Map();
+  for (const el of document.querySelectorAll('img[data-asset]')) {
+    if (el.hasAttribute('src')) sources.set(el.dataset.asset,el.src);
+    else if (sources.has(el.dataset.asset)) el.src=sources.get(el.dataset.asset);
+  }
   let cur = 0;
   const slides = [...document.querySelectorAll('.slide')];
   const pos = document.getElementById('deck-pos');
@@ -739,6 +1044,10 @@ ${slideHtmls.join('\n')}
   });
   addEventListener('resize', fit);
   show(0); fit();
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Home') show(0);
+    if (e.key === 'End') show(slides.length - 1);
+  });
 </script>
 </body>
 </html>`;
@@ -753,23 +1062,20 @@ export async function renderHtmlDeck({
   theme = {},
   edits = [],
   style = 'bento',
+  sample = false,
+  previewOnly = false,
   signal = new AbortController().signal,
   onEvent = () => {},
 }) {
   signal.throwIfAborted();
   const resolvedStyle = normalizeDeckStyle(style);
-  const editedPlan = applyManuscriptEdits(manuscript, edits);
+  let editedPlan = applyManuscriptEdits(manuscript, edits);
+  for (const page of editedPlan.pages) {
+    if ([page.title,...(page.points ?? [])].some(hasReviewCopy))
+      throw Error('第 '+page.number+' 页含内部质检指令，请核对正文');
+  }
   const imageByName = new Map(images.map((img) => [img.id, img]));
-  const allFigures = new Map([...editedPlan.figures, ...(editedPlan.derivatives ?? [])].map((f) => [f.id, f]));
-
-  onEvent('正在以「' + DECK_STYLE_LABELS[resolvedStyle] + '」风格编排 HTML 与可编辑 PPTX');
-  const { html, chartSpecs, slideTemplates } = buildHtmlSlides({
-    title,
-    plan: editedPlan,
-    imageByName,
-    style: resolvedStyle,
-    theme,
-  });
+  const allFigures = new Map([...editedPlan.figures, ...(editedPlan.derivatives ?? []), ...(editedPlan.peerImages ?? [])].map((f) => [f.id, f]));
 
   const PptxGenJS = requireApp('pptxgenjs');
   const { chromium } = requireApp('playwright');
@@ -778,8 +1084,48 @@ export async function renderHtmlDeck({
   signal.addEventListener('abort', abort, { once: true });
 
   try {
-    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 });
+    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 720 }, deviceScaleFactor: previewOnly ? 1 : 2 });
+    onEvent('排版前检查 · 正在读取作品宽高、文字区域和图文任务');
+    const measurements = new Map(await page.evaluate(measureAssets, images.map(({id,data})=>({id,data}))));
+    const art = planArtDirection(editedPlan, measurements, resolvedStyle, theme);
+    if (sample || previewOnly) {
+      const indices=studyIndices(editedPlan.pages);
+      editedPlan={...editedPlan,pages:indices.map(i=>editedPlan.pages[i])};
+      art.decisions=indices.map(i=>art.decisions[i]);
+    }
+    const count = art.decisions.filter(d=>d.fallback_reason).length;
+    onEvent('排版计划 · ' + art.decisions.length + ' 页，' + new Set(art.decisions.map(d=>d.variant)).size +
+      ' 种构图' + (count?'，需核对 '+count+' 页的材料与选型':'') + '，正在测量中文换行');
+    const build = () => buildHtmlSlides({
+      title, plan:editedPlan, imageByName, style:resolvedStyle, theme, art,
+    });
+    let {html,chartSpecs,slideTemplates} = build();
     await page.setContent(html, { waitUntil: 'load' });
+    let warnings = await page.evaluate(typeset);
+    if (warnings.length) {
+      for (const {page:number} of warnings) {
+        const entry=art.decisions.find(d=>d.number===number);
+        const src=editedPlan.pages.find(p=>p.number===number);
+        Object.assign(entry,{variant:'reflow',template:'summary.list',assetIds:src.figures || [],
+          reason:'实际字体测量超过标准框，换宽栏保留原文',fallback_reason:'文字超出标准版式，已回排'});
+      }
+      onEvent('已根据字体实测切换宽栏，正在复核容量');
+      ({html,chartSpecs,slideTemplates}=build());
+      await page.setContent(html, { waitUntil: 'load' });
+      warnings=await page.evaluate(typeset);
+      if (warnings.length) throw Error('以下页需拆分原稿，无法在可读字号下完整放置：'+
+        [...new Set(warnings.map(w=>w.page))].join('、'));
+    }
+    // Save the measured line breaks. Viewer and native export use the same text.
+    const measuredHtml = previewOnly ? '' : await page.evaluate(() => {
+      const clone = document.documentElement.cloneNode(true);
+      const seen = new Set();
+      for (const el of clone.querySelectorAll('img[data-asset]')) {
+        if (seen.has(el.dataset.asset)) el.removeAttribute('src');
+        seen.add(el.dataset.asset);
+      }
+      return '<!DOCTYPE html>\n'+clone.outerHTML;
+    });
     await page.evaluate(async () => {
       await document.fonts.ready;
       const imgs = [...document.querySelectorAll('img')];
@@ -815,6 +1161,7 @@ export async function renderHtmlDeck({
       const jpgBytes = await page.screenshot({ type: 'jpeg', quality: 88, clip: { x: 0, y: 0, width: 1280, height: 720 } });
       pageJpegs.push(jpgBytes);
       renderHashes.push(sha(jpgBytes));
+      if (previewOnly) continue;
 
       const domSlide = await page.evaluate((idx) => {
         const root = document.querySelectorAll('.slide')[idx];
@@ -830,12 +1177,31 @@ export async function renderHtmlDeck({
               kind, x: r.left, y: r.top, w: r.width, h: r.height,
               bg: st.backgroundColor, borderColor: st.borderTopColor,
               borderWidth: parseFloat(st.borderTopWidth) || 0,
+              veil: el.dataset.veil,
               radius: parseFloat(st.borderTopLeftRadius) || 0,
               opacity: parseFloat(st.opacity) || 1,
             });
           } else if (kind === 'img') {
+            // The DOM rectangle includes the empty margins of object-fit: contain.
+            // Export the centered picture itself so the slide and its nodes agree.
+            const nw = el.naturalWidth;
+            const nh = el.naturalHeight;
+            if (!nw || !nh) throw Error('图片未解码，无法排版：' + el.getAttribute('data-asset'));
+            if (el.dataset.window) {
+              const frame = el.parentElement.getBoundingClientRect();
+              items.push({
+                kind:'img', x:frame.left, y:frame.top, w:frame.width, h:frame.height,
+                assetId:el.getAttribute('data-asset'), fit:'crop', round:el.parentElement.style.borderRadius==='50%',
+                crop:{x:frame.left-r.left,y:frame.top-r.top,w:r.width,h:r.height},
+              });
+              continue;
+            }
+            const scale = Math.min(r.width / nw, r.height / nh);
+            const w = st.objectFit === 'contain' ? nw * scale : r.width;
+            const h = st.objectFit === 'contain' ? nh * scale : r.height;
             items.push({
-              kind: 'img', x: r.left, y: r.top, w: r.width, h: r.height,
+              kind: 'img', x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2,
+              w, h, aspect: nw / nh,
               assetId: el.getAttribute('data-asset') || '',
               fit: st.objectFit || 'contain',
             });
@@ -846,7 +1212,7 @@ export async function renderHtmlDeck({
               kind: 'text', x: r.left, y: r.top, w: r.width, h: r.height,
               text, color: st.color, fontSize: parseFloat(st.fontSize) || 14,
               fontWeight: parseInt(st.fontWeight, 10) || 400,
-              fontFamily: st.fontFamily, textAlign: st.textAlign || 'left',
+              noWrap: ['nowrap','pre'].includes(st.whiteSpace), lineHeight: el.dataset.slot ? parseFloat(st.lineHeight) : 0, fontFamily: st.fontFamily, textAlign: st.textAlign || 'left',
             });
           }
         }
@@ -869,6 +1235,7 @@ export async function renderHtmlDeck({
           const stroke = item.borderWidth > 0 ? rgbToHex(item.borderColor) : null;
           const shapeType = item.radius >= 4 ? pres.ShapeType.roundRect : pres.ShapeType.rect;
           const opts = { x, y, w, h };
+          if (item.veil) opts.objectName = 'NightflightArtShade-'+item.veil;
           if (fill) {
             const trans = Math.round((1 - fill.alpha * item.opacity) * 100);
             opts.fill = { color: fill.hex, ...(trans > 0 ? { transparency: Math.min(98, trans) } : {}) };
@@ -888,13 +1255,18 @@ export async function renderHtmlDeck({
           slide.addImage({
             data: img.data,
             altText: img.alt || img.id,
-            objectName: img.id,
-            x, y, w, h,
-            sizing: { type: item.fit === 'cover' ? 'cover' : 'contain', w, h },
+            objectName: img.id, rounding:Boolean(item.round),
+            x, y, w: item.fit === 'cover' ? h * item.aspect : w, h,
+            ...(item.fit === 'cover' ? { sizing: { type: 'cover', w, h } } : {}),
+            ...(item.crop ? {
+              w:item.crop.w/PX,h:item.crop.h/PX,
+              sizing:{type:'crop',w,h,x:item.crop.x/PX,y:item.crop.y/PX},
+            } : {}),
           });
           pageNodes.push({
             kind: 'image',
             x: item.x, y: item.y, w: item.w, h: item.h,
+            ...(item.crop && {crop:item.crop,round:item.round}),
             image: { id: img.id, alt: img.alt || img.id, data: img.data },
           });
         } else if (item.kind === 'text') {
@@ -902,7 +1274,9 @@ export async function renderHtmlDeck({
           const pt = Math.max(8, Math.round(item.fontSize * 0.75 * 10) / 10);
           const align = ['center', 'right', 'justify'].includes(item.textAlign) ? item.textAlign : 'left';
           slide.addText(item.text, {
-            x, y, w: w + 0.08, h: h + 0.06,
+            x, y, w: Math.min(1280/PX-x, w + 0.08), h: Math.min(720/PX-y,h+0.06),
+            isTextBox: true, paraSpaceBefore: 0, paraSpaceAfter: 0,
+            ...(item.lineHeight ? {lineSpacing:item.lineHeight*0.75} : {}),
             color: col.hex,
             fontSize: pt,
             fontFace: mapFontFamily(item.fontFamily),
@@ -910,7 +1284,7 @@ export async function renderHtmlDeck({
             align,
             valign: 'top',
             margin: 0,
-            wrap: true,
+            wrap: !item.noWrap,
             lang: 'zh-CN',
           });
           pageNodes.push({
@@ -943,52 +1317,128 @@ export async function renderHtmlDeck({
           valAxisMaxVal: chartSpec.maxVal,
           valAxisHidden: true,
           catAxisLabelFontSize: 11,
-          gridLine: { style: 'none' },
+          catAxisOrientation: 'maxMin',
+          valGridLine: { style:'none' }, catAxisLineShow:false, valAxisLineShow:false,
           lang: 'zh-CN',
         });
       }
 
       const planned = editedPlan.pages[i];
-      const noteText = [
+      // Guard against silent truncation before a batch can become a customer file.
+      if (art.decisions[i].variant !== 'compat') {
+        const norm = value=>value.normalize('NFKC').replace(/\s/gu,'');
+        const visible=norm(pageNodes.flatMap(n=>n.lines || []).join(''));
+        const required=[planned.title,...planned.points,...(planned.role==='work'?[planned.label]:[])];
+        if (required.some(value=>value && !visible.includes(norm(value)))) {
+          throw Error('第 '+planned.number+' 页标题或正文未能完整保留，请复核排版');
+        }
+      }
+      const noteText = planned.editorial ? speakerNotes(planned) : [
         planned.title,
         planned.chapter,
-        planned.notes,
+        !hasReviewCopy(planned.notes) && planned.notes,
         planned.imageNote,
-        planned.internalNote,
+
         ...(planned.sources ?? []).map((s) => s.source),
       ].filter(Boolean).join('\n');
+      if (hasReviewCopy(noteText)) throw Error('第 '+planned.number+' 页讲稿含内部质检指令，请核对备注');
       if (noteText) slide.addNotes(noteText);
       deckPages.push({
         id: 'P' + String(planned.number).padStart(2, '0'),
         template: slideTemplates[i] || 'summary.list',
+        artDirection: art.decisions[i],
         title: planned.title,
         chapter: planned.chapter || planned.label,
         bg: bg ? '#' + bg.hex : '#F7F5F0',
         notes: noteText,
+        ...(planned.editorial && {editorial:planned.editorial}),
         previewData: 'data:image/jpeg;base64,' + jpgBytes.toString('base64'),
         nodes: pageNodes,
       });
     }
 
+    if (previewOnly) {
+      return editedPlan.pages.map((p,i)=>({number:p.number,label:p.label || p.role,
+        ...(p.editorial && {editorial:p.editorial,notes:speakerNotes(p)}),
+        title:p.title,role:p.role,variant:art.decisions[i].variant,
+        image:'data:image/jpeg;base64,'+pageJpegs[i].toString('base64')}));
+    }
     const rawPptx = Buffer.from(await pres.write({ outputType: 'nodebuffer' }));
     // Explicitly insert empty <a:effectLst/> inside shape <p:spPr> to suppress default PowerPoint/Keynote drop shadows.
     const { unzipSync, zipSync, strFromU8, strToU8 } = requireApp('fflate');
     const pkg = unzipSync(rawPptx);
+    // Repeated detail crops reference the exact same original media part.
+    const media = new Map(), aliases = new Map();
+    for (const part of Object.keys(pkg)) {
+      if (!/^ppt\/media\/image-[\d-]+\.(?:jpe?g|png)$/iu.test(part)) continue;
+      const hash=sha(pkg[part]);
+      if (!media.has(hash)) media.set(hash,part);
+      else aliases.set(part,media.get(hash));
+    }
+    for (const name of Object.keys(pkg).filter(name=>name.endsWith('.rels'))) {
+      pkg[name]=strToU8(strFromU8(pkg[name]).replace(/Target="\.\.\/(media\/[^"]+)"/gu,
+        (xml,path)=>aliases.has('ppt/'+path) ? 'Target="../'+aliases.get('ppt/'+path).slice(4)+'"' : xml));
+    }
+    for (const part of aliases.keys()) delete pkg[part];
+    const shade='<a:gradFill><a:gsLst>'+[[0,42000],[31000,4000],[79000,79000],[100000,89000]]
+      .map(([pos,alpha])=>'<a:gs pos="'+pos+'"><a:srgbClr val="0D0F0A"><a:alpha val="'+alpha+
+        '"/></a:srgbClr></a:gs>').join('')+'</a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>';
+    const fade=(angle,stops)=>'<a:gradFill><a:gsLst>'+stops.map(([at,a])=>
+      '<a:gs pos="'+at*1000+'"><a:srgbClr val="10120F"><a:alpha val="'+a*1000+'"/></a:srgbClr></a:gs>').join('')+
+      '</a:gsLst><a:lin ang="'+angle+'" scaled="0"/></a:gradFill>';
+    const shades={'1':shade,sweep:fade(0,[[0,100],[12,91],[58,0],[100,0]]),
+      screen:fade(5400000,[[0,67],[100,81]]),floor:fade(5400000,[[0,0],[20,0],[65,83],[100,100]])};
     for (const key of Object.keys(pkg)) {
+      if(editedPlan.edition==='talk' && /^ppt\/notesSlides\/notesSlide\d+\.xml$/u.test(key)) {
+        const n=Number(key.match(/(\d+)\.xml$/u)[1]);
+        // Replace only the body placeholder. Keep the master's thumbnail and page number.
+        const lines=deckPages[n-1].notes.split('\n');
+        const content=lines.map(line=>{
+          const bold=['讲述提示','资料来源'].includes(line);
+          const value=line.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+          return '<a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang="zh-CN" sz="1300" b="'+(bold?1:0)+
+            '"/><a:t>'+value+'</a:t></a:r></a:p>';
+        }).join('');
+        let count=0;
+        const revised=strFromU8(pkg[key]).replace(/<p:sp>[\s\S]*?<\/p:sp>/gu,s=>{
+          if(!s.includes('type="body"')) return s;
+          return s.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/u,()=>{
+            count++; return '<p:txBody><a:bodyPr/><a:lstStyle/>'+content+'</p:txBody>';
+          });
+        });
+        if(count!==1) throw Error('演讲备注写入失败，请检查第 '+n+' 页');
+        pkg[key]=strToU8(revised);
+      }
       if (!/^ppt\/slides\/slide\d+\.xml$/u.test(key)) continue;
-      const xml = strFromU8(pkg[key]);
+      const xml = strFromU8(pkg[key]).replace(/<p:sp>[\s\S]*?<\/p:sp>/gu,shape=>
+        shape.includes('name="NightflightArtShade-') ?
+          shape.replace(/(<\/a:prstGeom>)(?:<a:noFill\s*\/>)?/u,'$1'+shades[shape.match(/NightflightArtShade-(\w+)/u)[1]]) : shape);
       pkg[key] = strToU8(xml.replace(/<p:spPr>(?![\s\S]*?<a:effectLst)/gu, (m) => m)
         .replace(/(<p:spPr>[\s\S]*?)(<\/p:spPr>)/gu, (_, inner, close) =>
           inner.includes('<a:effectLst') ? inner + close : inner + '<a:effectLst/>' + close));
     }
+    // Some generator versions declare one master per page even when
+    // the package contains only the shared master. Keep every real part.
+    const contentTypes = '[Content_Types].xml';
+    pkg[contentTypes] = strToU8(strFromU8(pkg[contentTypes]).replace(
+      /<Override PartName="\/(ppt\/slideMasters\/slideMaster\d+\.xml)"[^>]*\/>/gu,
+      (entry, part) => Object.hasOwn(pkg, part) ? entry : '',
+    ));
     const pptxBuffer = Buffer.from(zipSync(pkg));
     const outline = {
       physical_page_count: deckPages.length,
-      gaps: [],
+      gaps: art.decisions.flatMap(d=>d.missing.map(id=>({
+        instance_id:'P'+String(d.number).padStart(2,'0'),reason:'待补原图 '+id,
+      }))),
+      art_direction:art.profile,
       pages: editedPlan.pages.map((p, i) => ({
         instance_id: deckPages[i].id,
+        applied_templates: [deckPages[i].template],
+        fallback_reason:art.decisions[i].fallback_reason,
+        art_direction:art.decisions[i],
         first_page: p.number,
         last_page: p.number,
+        ...(p.editorial && {editorial:p.editorial}),
         client_title: p.title,
         content: p.points.join('\n'),
         material_ref: [
@@ -1004,13 +1454,14 @@ export async function renderHtmlDeck({
       style: resolvedStyle,
       status: '融合版式 · ' + DECK_STYLE_LABELS[resolvedStyle],
       pages: deckPages,
+      artDirection:{version:1,profile:art.profile,warnings},
       edition: {
         pptxSha256: sha(pptxBuffer),
         renderSha256: renderHashes,
       },
     };
 
-    return { pptxBuffer, htmlContent: html, deck, outline, pageJpegs, style: resolvedStyle };
+    return { pptxBuffer, htmlContent: measuredHtml, deck, outline, pageJpegs, style: resolvedStyle };
   } finally {
     signal.removeEventListener('abort', abort);
     await browser.close();

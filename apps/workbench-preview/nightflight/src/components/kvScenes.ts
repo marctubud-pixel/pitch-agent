@@ -1,7 +1,7 @@
 // Local placement studies. Each scene uses a 1800 x 1200 stage. The artwork
 // is fitted as a whole and never serves as the surface of a different product.
 export const kvSceneNames = {
-  phone: '手机开屏', elevator: '电梯广告', mall: '商场大屏', outdoor: '户外大屏',
+  phone: '手机开屏', elevator: '电梯广告', mall: '商场大屏', outdoor: '户外大屏', highway: '公路高炮',
   station: '火车站候车厅', airport: '机场出发厅', bus: '公交站牌', rail: '高铁站台',
 } as const;
 export type KvScene = keyof typeof kvSceneNames;
@@ -234,6 +234,24 @@ export function drawKvScene(g:G, img:HTMLImageElement, scene:KvScene) {
     panel(851,491,1180,860,-.015,14,'#563d2e');
   }
 
+  function highway(){
+    sky(850,'#4674a1','#9ebccd','#fff0d8');
+    glow(310,520,380,'#fee9bf9e');
+    poly('#617574',0,810,300,716,532,787,805,695,1120,810,W,677,W,1000,0,1000);
+    rect(down(831,370,'#617855','#303c32'),0,831,W,370);
+    poly('#484b4e',360,838,451,838,1480,H,-300,H);
+    for(const x of [370,441])poly('#f0e4c9',x,840,x+2,840,x===370?-110:1400,H,x===370?-126:1380,H);
+    for(const d of [7,19,42,88,180,335]){
+      poly('#faf2e2',405+d*.50,840+d,406+d*.56,840+d,406+d*.72,840+d*1.32,405+d*.66,840+d*1.32);
+    }
+    const cx=1120,h=Math.min(665,1170/ratio);
+    rect(steel(cx-46,92),cx-46,388,92,608);
+    rect('#39444c',cx-114,975,228,35,6);
+    rect('#343d46',cx-130,388+h/2,260,42);
+    poly('#a1a4a4',455,838,W,1024,W,1060,455,842);
+    panel(cx,388,1170,665,0,17,'#30383f');
+  }
+
   function outdoor(){
     sky(800,'#304267','#958c98','#ecaa8b','#eeccab');
     city(960,851,'#526173','#73828e');
@@ -448,7 +466,7 @@ export function drawKvScene(g:G, img:HTMLImageElement, scene:KvScene) {
 
   g.save();
   try{
-    ({phone,elevator,mall,outdoor,station,airport,bus,rail})[scene]();
+    ({phone,elevator,mall,outdoor,highway,station,airport,bus,rail})[scene]();
     // A fine surface texture helps printed and illuminated surfaces read at small scale.
     const image=g.getImageData(0,0,W,H),pixels=image.data;
     for(let i=0;i<pixels.length;i+=4){

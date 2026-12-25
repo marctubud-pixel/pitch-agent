@@ -455,4 +455,97 @@ test('包装逐页稿按采用图首读核实共同印字和实物陈列',async 
     assert.match(text, /ext-a\.png/u);
     assert.match(text, /mockup-a\.png/u);
   });
+    await t.test('auto 多案模式强制五幕 4A 结构并拦截内部质检免责语', async () => {
+    const autoMaterials = structuredClone(materials);
+    autoMaterials.project.mode = 'auto';
+    autoMaterials.research = {
+      sections: [{ chapter: '行业与市场' }, { chapter: '竞争与同类传播' }],
+      findings: [
+        { chapter: '行业与市场', conclusion: '健康零食持续增长', evidence: '透明包装更受青睐', source: '行业报告', url: 'https://example.com/r1', sampleScope: '全国样本' },
+        { chapter: '竞争与同类传播', conclusion: '竞品多偏卡通插画', evidence: '货架同质化明显', source: '竞品观察', url: 'https://example.com/r2', sampleScope: '公开海报' },
+      ],
+    };
+    autoMaterials.peerImages = [
+      {id:'R1',name:'other.png',findingIndices:[0]}, {id:'R2',name:'reference.png',findingIndices:[1]},
+    ];
+    const makeCleanAutoDraft = () => ({
+      cover: { title: '坚果礼盒提案', subtitle: '每日坚果包装升级', imageNote: '' },
+      chapters: [
+        {
+          title: '课题与市场洞察',
+          pages: [
+            { role: 'brief', title: '升级每日坚果包装辨识度', points: ['解决货架辨识度不足与每日定量体验'], figureId: '', imageNote: '', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+            { role: 'trend', title: '定量健康零食持续增长', points: ['消费者偏好透明包装与清晰配料'], figureId: '', imageNote: '', sourceIndices: [0], internalNote: '样本口径见调研原件', visibleQuotes: [] },
+            { role: 'peers', title: '竞品多偏卡通插画，缺乏清爽辨识度', points: ['竞品设计同质化严重'], figureId: '', imageNote: '', sourceIndices: [1], internalNote: '', visibleQuotes: [] },
+            { role: 'insight', title: '以清晰配料与每日份量建立第一眼信任', points: ['消费痛点：看不清配料与克重', '破题机会：用直观视觉建立品质信任'], figureId: '', imageNote: '', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+          ],
+        },
+        {
+          title: '策略与方向总览',
+          pages: [
+            { role: 'strategy', title: '先把原料看清楚，再让每日一袋成为习惯。', points: [], figureId: '', imageNote: '', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+            { role: 'execution', title: '货架远看锁色块，近看锁原料', points: ['统一正面信息层级与份量标识'], figureId: '', imageNote: '', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+            { role: 'overview', title: '三套差异化包装创意方向总览', points: ['方案一：原料透视', '方案二：周历秩序', '方案三：自然原色'], figureId: '', imageNote: '', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+          ],
+        },
+        {
+          title: '三大方案与落地推进',
+          pages: [
+            ...autoMaterials.figures.flatMap((f) => [
+              { role: 'direction', title: f.direction, points: ['以清爽版式放大核心原料卖点'], figureId: f.id, imageNote: '', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+              { role: 'work', title: f.direction + '主画面定稿', points: [], figureId: f.id, imageNote: '居中整图展示', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+              { role: 'breakdown', title: f.direction + '设计拆解', points: ['构图焦点：正面主视觉与份量标识清晰', '工艺看点：哑膜配局部UV增强货架质感'], figureId: f.id, imageNote: '', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+            ]),
+            { role: 'compare', title: '三套方案多维比选与主推建议', points: ['方案一货架冲击最强', '方案二周历记忆最稳', '方案三礼赠质感最佳', '乙方建议：首推方案一'], figureId: '', imageNote: '三案并排对照', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+            { role: 'decision', title: '选定方向后的深化打样与大货推进', points: ['确认主力方向后立即进入刀版打样与货架实拍测试'], figureId: '', imageNote: '', sourceIndices: [], internalNote: '', visibleQuotes: [] },
+          ],
+        },
+      ],
+      closing: '感谢观看',
+    });
+
+    // 1. Missing breakdown/overview/insight is rejected and prompts retry
+    const stripped = makeCleanAutoDraft();
+    stripped.chapters[0].pages = stripped.chapters[0].pages.filter(p => p.role !== 'insight');
+    const r1 = await replay(autoMaterials, stripped, makeCleanAutoDraft());
+    assert.equal(r1.sent.length, 2);
+    assert.match(r1.sent[1].slice(r1.sent[0].length), /insight/u);
+
+    // 2. Leaking internal QA disclaimers on client slides is rejected and prompts retry
+    const leaky = makeCleanAutoDraft();
+    leaky.chapters[0].pages[1].points = ['消费者偏好透明包装，但样本量未披露，请客户补充检测报告'];
+    const r2 = await replay(autoMaterials, leaky, makeCleanAutoDraft());
+    assert.equal(r2.sent.length, 2);
+    assert.match(r2.sent[1].slice(r2.sent[0].length), /不得出现内部质检免责语/u);
+
+    // 3. Clean 5-Act auto draft passes on first attempt
+    const correct=makeCleanAutoDraft();
+    correct.chapters[2].pages.find(p=>p.role==='breakdown').figureId='';
+    const r3 = await replay(autoMaterials, correct);
+    assert.deepEqual(r3.result.plan.pages.find(p=>p.role==='peers').figures,['R2']);
+    assert.deepEqual(r3.result.plan.pages.find(p=>p.role==='breakdown').figures,['A2']);
+    assert.equal(r3.sent.length, 1);
+    assert.match(r3.result.draft, /破题机会小结/u);
+    assert.match(r3.result.draft, /创意方向总览/u);
+    assert.match(r3.result.draft, /设计拆解与细节/u);
+  });
+});
+
+test('竞品图只从同类研究的在库原件取用，拒绝散图、错版和跨品类引用',async t=>{
+  const {root,project}=await fixture(t);
+  const items=['brand','market','wrong','unreadable'];
+  const bytes=label=>label==='unreadable' ? label : Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.from(label)]);
+  for(const label of items) {
+    const name=label+'.png';
+    await writeFile(join(root,name),bytes(label));
+    project.artifacts.push({stage:'research',kind:'image',name});
+  }
+  const img=label=>({name:label+'.png',sha256:hash(bytes(label))});
+  project.research.findings=[
+    {chapter:'行业与市场',images:[img('market')]},
+    {chapter:'竞争与同类传播',images:[img('brand'),{...img('wrong'),sha256:hash('other')},img('missing'),img('unreadable')]},
+    {chapter:'竞争与同类传播',images:[img('brand')]},
+  ];
+  const {materials}=await collectManuscriptMaterials(project,root);
+  assert.deepEqual(materials.peerImages?.map(p=>[p.name,p.findingIndices]),[['brand.png',[1,2]]]);
 });

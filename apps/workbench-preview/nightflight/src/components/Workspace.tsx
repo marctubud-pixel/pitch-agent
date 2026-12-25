@@ -224,7 +224,7 @@ export function Workspace({
             : p.stage === 'layout' && p.layoutDraftOnly
               ? p.layoutMaterialsOnly
                 ? '打开版式，下载本版编稿材料包。'
-                : '打开版式，查看逐页稿并生成 PPTX。'
+                : '打开版式，试排样张或直接生成 PPTX。'
               : '在右侧对话里查看备选方向，选定后继续。'
         : p.status === 'done'
           ? '打开终稿看一遍，有要改的直接在右侧对话里说。'

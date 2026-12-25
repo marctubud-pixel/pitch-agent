@@ -66,14 +66,29 @@ const project = {
     file('final', '终审.md', 'text', '## 文字核对\n待复核。'),
   ],
 };
+// Older archives keep their original text. Current projects use an evidence-linked one-pager.
+const strategyFile = project.artifacts.find(f => f.stage === 'strategy');
+const archivedStrategy = strategyFile.text;
+strategyFile.text = [
+  '## 核心策略', '提炼句。', '## 人群洞察', '想认清节日限定。', '## 品牌角色', '让选择更直接。',
+  '## 核心主张', '一眼认出。', '## 视觉与传播触点', '门店海报',
+  '## 研究结论', '研究 2：不对应上游的旧稿结论。', '研究 1：测试发现',
+].join('\n');
+// Empty media sections stay hidden. Exercise the full gallery with actual linked records.
+for (const [role, label] of [['extension', '延展图'], ['mockup', '样机']]) {
+  project.artifacts.push({ ...image, name: label + '.png', url: image.url + '?' + role,
+    visual: { direction: directions[0], role, output: 'kv', label, format: 'landscape' } });
+}
+project.artifacts.push({ ...image, name: '样机二.png', url: image.url + '?another',
+  visual: { direction: directions[0], role: 'mockup', output: 'kv', label: '样机', format: 'landscape' } });
 const stages = [
   ['项目任务卡'],
-  ['关键发现'],
+  ['已核实的发现'],
   ['核心策略'],
   ['三个创意方向'],
-  ['视觉参考', '主视觉', '延展图', '样机'],
+  ['视觉参考', '主视觉与延展', '样机'],
   ['提案预览'],
-  ['本版提案', '终审记录', '你的反馈'],
+  ['本版提案', '终审记录'],
 ];
 async function main() {
   const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -140,8 +155,9 @@ async function main() {
       if (i === 2) {
         assert.equal(await page.locator('.statement').innerText(), '提炼句。');
         const rows = page.locator('.strategy-findings li');
-        assert.equal(await rows.first().locator('details').count(), 0);
-        await rows.nth(1).locator('summary').click();
+        await page.locator('.strategy-one-pager summary').click();
+        assert.equal(await rows.count(), 2);
+        assert.equal(await rows.first().innerText(), '不对应上游的旧稿结论。');
         assert.match(await rows.nth(1).innerText(), /可核对的原文/);
       }
       if (i === 3) {
@@ -153,11 +169,27 @@ async function main() {
         assert.match(await theme.innerText(), /未登记单标题评审/);
         assert.doesNotMatch(await page.locator('.sheet-doc').textContent(), /副句|另一种写法|第一句|独立场景|品牌读得清|原始文件与下载/);
       }
+      if (i === 4) {
+        assert.match(await page.locator('.vg-pair > figure').last().locator('img').getAttribute('src'), /[?]extension$/);
+        const mockup = page.locator('.vg-mockup');
+        assert.match(await mockup.locator('img').getAttribute('src'), /[?]mockup$/);
+        await mockup.getByRole('button', { name: '样机下一张' }).click();
+        assert.match(await mockup.locator('img').getAttribute('src'), /[?]another$/);
+        await mockup.getByRole('button', { name: '样机上一张' }).click();
+        assert.match(await mockup.locator('img').getAttribute('src'), /[?]mockup$/);
+      }
       if (i === 5) await page.locator('.deck-stage').waitFor();
+      if (i === 6) {
+        await page.getByText('查看完整审读记录', { exact: true }).click();
+        assert.match(await page.locator('.sheet-doc').innerText(), /待复核/);
+        if (!await page.getByLabel('给主理人的消息').isVisible()) await page.locator('.chat-fab').click();
+        await page.getByLabel('给主理人的消息').fill('仅核对入口，不提交修改');
+        assert.deepEqual(actions, []);
+      }
     }
     if (process.argv.includes('--visual')) {
       assert.equal(await page.locator('.vg-references img').count(), 0);
-      assert.match(await page.locator('.vg-pair img').getAttribute('src'), /visual-1-abc/);
+      assert.match(await page.locator('.vg-pair img').first().getAttribute('src'), /visual-1-abc/);
       await page.getByRole('button', {name:/方向 B.*明月/}).click();
       assert.equal(await page.locator('.vg-pair img, .vg-mockup img').count(), 0);
       assert.deepEqual(actions, []);
@@ -169,12 +201,12 @@ async function main() {
       await page.reload();
       await page.locator('.stage-head').nth(4).click();
       await page.getByRole('button', {name:/方向 B.*明月/}).click();
-      assert.equal(await page.locator('.vg-pair > figure').count(), 1);
-      const extension = page.locator('.vg-extension');
-      assert.equal(await extension.locator('h3').innerText(), 'KV 延展');
-      await extension.getByRole('button', {name:'KV 延展下一张'}).click();
+      assert.equal(await page.locator('.vg-pair > figure').count(), 2);
+      const extension = page.locator('.vg-pair > figure').last();
+      assert.match(await extension.locator('figcaption').innerText(), /^横版 KV 延展/);
+      await extension.getByRole('button', {name:'横版 KV 延展下一张'}).click();
       assert.equal(await extension.locator('img').getAttribute('src'), origin + slides[2].url);
-      await extension.getByRole('button', {name:'KV 延展上一张'}).click();
+      await extension.getByRole('button', {name:'横版 KV 延展上一张'}).click();
       assert.equal(await extension.locator('img').getAttribute('src'), origin + slides[1].url);
       const scores = ['用户','传播','品牌','视觉'].map(role=>({role,score:4,reason:'缩小后水源说明难读'}));
       project.artifacts.push({...image,name:'候选乙.png',url:image.url+'?candidate=2',
@@ -215,10 +247,15 @@ async function main() {
           await Promise.all(imgs.map(img => img.decode()));
         });
         const letter = await row.locator('.vg-letter').innerText();
-        for (const [heading, title] of [[pair.locator('h3'), '草图与主视觉'], [page.locator('.vg-mockup h3'), '样机']]) {
-          assert.equal(await heading.innerText(), title + ' ' + letter);
-          assert.equal(await heading.locator('.vg-letter').evaluate(el => getComputedStyle(el).fontSize), '12px');
-        }
+        const tabs = pair.locator('h3').getByRole('tab');
+        assert.deepEqual(await tabs.allTextContents(), ['方向 A', '方向 B', '方向 C']);
+        assert.equal(await pair.locator('h3').evaluate(h => h.firstChild.textContent.trim()), '草图与主视觉');
+        const selectedTab = pair.getByRole('tab', { selected: true });
+        assert.equal(await selectedTab.innerText(), letter);
+        assert.equal(await selectedTab.evaluate(el => getComputedStyle(el).fontSize), '13px');
+        const placement = page.locator('.vg-mockup h3');
+        assert.equal(await placement.innerText(), '样机 ' + letter);
+        assert.equal(await placement.locator('.vg-letter').evaluate(el => getComputedStyle(el).fontSize), '12px');
         assert.equal(await row.locator('.vg-references').innerText(), '');
         assert.equal(await page.locator('.vg-mockup figcaption').count(), 0);
         const positions = await pair.locator('.vg-portrait > figure:has(img)').evaluateAll(figures => figures.map(figure => {
@@ -316,7 +353,8 @@ async function main() {
       await page.locator('.stage-head').nth(3).click({force:true});
       assert.deepEqual(await doc.locator('.copy-browse').allTextContents(),newDraft.directions.map(d=>d.main));
       assert.doesNotMatch(await doc.innerText(), /本案策略|面对货架时/);
-      assert.deepEqual(await page.locator('.chat .option-text strong').allTextContents(),newDraft.directions.map(d=>d.main));
+      assert.deepEqual(await page.locator('.chat .option-text strong').allTextContents(),
+        newDraft.directions.map(d=>d.id+'　'+d.main+(d.id==='C'?'主理人建议':'')));
       for (const [i,d] of newDraft.directions.entries()) {
         await doc.getByRole('button',{name:d.main,exact:true}).click();
         await doc.getByText('本标题的评审与推荐',{exact:true}).click();
@@ -374,13 +412,25 @@ async function main() {
       await page.goto(origin + '/nightflight/#/p/ui?stage=research');
       await page.reload();
       const doc = page.locator('.sheet-doc');
-      await doc.getByRole('heading', { name: '影响策略的待查问题' }).waitFor();
+      await doc.getByRole('heading', { name: '策略交接 · 待补查' }).waitFor();
       assert.match(await doc.innerText(), /优先门店还是线上[\s\S]+决定比较哪组传播素材/);
-      assert.doesNotMatch(await doc.innerText(), /两组素材清单|测试发现/);
-      await doc.locator('summary', { hasText: '已有线索' }).click();
-      assert.match(await doc.innerText(), /两组素材清单/);
+      assert.match(await doc.locator('.research-gaps').innerText(), /已有线索：两组素材清单/);
       assert.match(await doc.innerText(), /测试发现/);
-      assert.equal(await doc.getByLabel('先查哪个渠道？').count(), 1);
+      const answer = doc.getByLabel('先查哪个渠道？');
+      const follow = doc.getByRole('button', { name: '按此回答补查' });
+      assert.equal(await answer.count(), 1);
+      assert(await follow.isDisabled());
+      await answer.fill('先查门店');
+      assert(await follow.isEnabled());
+      assert.deepEqual(actions, []);
+    }
+    if (selected < 0 || selected === 2) {
+      strategyFile.text = archivedStrategy;
+      await page.goto(origin + '/nightflight/#/p/ui?stage=strategy');
+      await page.reload();
+      const legacy = page.locator('.research-original');
+      await legacy.getByText('查看历史策略原稿').click();
+      assert.match(await legacy.innerText(), /不对应上游的旧稿结论。[\s\S]*交叉内容。[\s\S]*第二句展开。/);
     }
     assert.deepEqual(errors, []);
     console.log(selected >= 0 ? stages[selected][0] + '页面专项通过。' : '七阶段栏目与交互检查通过。');

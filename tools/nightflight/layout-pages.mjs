@@ -343,7 +343,7 @@ export function applyManuscriptEdits(plan, edits) {
     const matches=fields.flatMap((text,i)=>text.includes(edit.from)?[i]:[]);
     if (matches.length!==1 || fields[matches[0]].split(edit.from).length!==2) throw Error('第 '+edit.page+' 页需提供唯一的原文');
     const i=matches[0];
-    if (/^(?:主标|副标) · /u.test(fields[i])) throw Error('本版主副标须原样排版，改文案请回文案与主题');
+    if ((p.editorial && p.role==='direction' && i<fields.length-1) || /^(?:主标|副标) · /u.test(fields[i])) throw Error('本版主副标须原样排版，改文案请回文案与主题');
     fields[i]=fields[i].replace(edit.from,()=>edit.to);
     p.label=fields.pop();
     [p.title,...p.points]=fields;

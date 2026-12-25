@@ -25,7 +25,7 @@ export function boxFaces([a,b,d]:Quad,[tl,tr,br]:Quad):Record<Panel,Quad>{
 }
 
 export const availableScenes:Record<Target,Scene[]>={
-  kv:['rail','station','airport','bus','phone','metro','elevator','mall','outdoor','studio'],
+  kv:['rail','station','airport','bus','phone','metro','elevator','mall','outdoor','highway','studio'],
   packaging:['carry','use','store','cooler','shelf','gifting','gift'],
 };
 // Corners are properties of unbranded scene templates, never of customer artwork.

@@ -252,3 +252,11 @@ test('联拍机位表适配桌面与命令行同一校验器',async()=>{
  assert.throws(()=>valid(spec,{...v,lead:'third'}));
  assert.throws(()=>valid(spec,{...v,shots:{...v.shots,last:{camera:'放下',useAdjacent:true}}}));
 });
+
+test('客户稿拦截内部补证请求，保留可核实的样本限定与消费者动作',()=>{
+  const slides=Array.from({length:fullLength},(_,i)=>({title:'标题'+i,body:'本次调查仅限上海受访者。',notes:'请在使用前补充清水。'}));
+  assert.doesNotThrow(()=>validatePages(slides));
+  for(const field of ['title','body','notes']){
+    assert.throws(()=>validatePages([{...slides[0],[field]:'请客户补充检测报告'},...slides.slice(1)]),/内部质检/);
+  }
+});

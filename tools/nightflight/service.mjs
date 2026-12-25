@@ -1,3 +1,4 @@
+import {directions as artDirections} from './direction-studies.mjs';
 import {reviewTasks} from './review-tasks.mjs';
 import {revisitRoutes} from './finish-edits.mjs';
 import {lockIdentity,focusDelivery,parts} from './focus-contract.mjs';
@@ -206,10 +207,11 @@ function publicView(p) {
   const adoption = value => value?.materials ? {...value,materials:value.materials.map(unstore)} : value;
   return {
     ...visible,
+    ...(pendingDeckStyle && {directionActivity:pendingDeckStyle.studyOnly?'sampling':'rendering'}),
     canRequestStrategy: Boolean(canRequestStrategy(p)),
     canRenderManuscript: p.stage==='layout' && p.status==='waiting' && p.layoutDraftOnly && !p.layoutMaterialsOnly &&
       Boolean(manuscriptArtifact(p.artifacts)),
-    canSwitchDeckStyle: !p.claim && ['waiting','done'].includes(p.status) && !p.layoutMaterialsOnly &&
+    canSwitchDeckStyle: !p.fullProposal && !p.creativeTeam && !p.claim && ['waiting','done'].includes(p.status) && !p.layoutMaterialsOnly &&
       ['layout','final'].includes(p.stage) && Boolean(manuscriptArtifact(p.artifacts)),
     artifacts: p.artifacts.map(unstore),
     attachments: p.attachments.map(unstore),
@@ -625,7 +627,12 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
           input.decisionOpinionKey=decisionOpinionKey(p);
           input.feedback=p.feedback.filter(f=>f.stage===p.stage && f.version===(p.stageVersions?.[p.stage] || 0));
           if (p.stage==='layout' || p.pendingDeckStyle) input.previousLayoutChanges=p.layoutChanges || [];
-          if (p.pendingDeckStyle) input.feedback=[];
+          if (p.pendingDeckStyle) {
+            // Re-use the edits that actually produced the previous layout, exactly once.
+            const prior=manuscriptArtifact(p.artifacts);
+            input.previousLayoutChanges=prior?.talkPlan ? (prior.originalChanges || []) : (p.layoutChanges || []);
+            input.feedback=[];
+          }
           if (p.stage === 'research' && !p.researchDigestOnly) {
             const previous = historyOf(p).findLast(
               (v) => v.research || v.artifacts.some((a) => a.stage === 'research'),
@@ -705,7 +712,7 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
                 a.visual?.role === 'reference' && input.layoutCompetitorReferences.includes(a.name))] : p[type];
             const records = p.researchDigestOnly ? [] : source.filter(a=>{
               const role=a.visual?.role;
-              if (type==='artifacts' && p.pendingDeckStyle && (a.stage==='final' ||
+              if (type==='artifacts' && p.pendingDeckStyle && (a.talkPlan || a.stage==='final' ||
                 (a.stage==='layout' && !isManuscriptSupport(a.name)))) return false;
               if (type==='artifacts' && ['reference','poster-original','slogan-original'].includes(role)) return false;
               return !isLayoutStage || role==='extension' || role==='mockup' || !(a.visual?.candidate || role==='comparison') || p.visualAdoption?.artifacts.includes(a.storageKey);
@@ -737,10 +744,35 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
             }
           };
           if (p.pendingDeckStyle) {
-            const { style: nextStyle, returnStatus } = p.pendingDeckStyle;
+            const { style: nextStyle, returnStatus, studyOnly, studySource, edition } = p.pendingDeckStyle;
             check(typeof runLayout === 'function', '当前工作台缺少排版执行器', 409);
-            onEvent('切换提案版式风格为「' + (DECK_STYLE_LABELS[nextStyle] || nextStyle) + '」');
-            const styled = await runLayout({project:input,dir,onEvent,signal:abort.signal,style:nextStyle});
+            onEvent(studyOnly ? '开始制作三套视觉方向样张' : '切换提案版式风格为「' + (DECK_STYLE_LABELS[nextStyle] || nextStyle) + '」');
+            const styled = await runLayout({
+              project: input,
+              dir,
+              onEvent,
+              signal: abort.signal,
+              style: nextStyle, studyOnly, studySource, edition, scriptFolder:join(root,'editorial'),
+            });
+            if (studyOnly) {
+              const live=get(id);
+              check(live?.claim===claim,'此轮样张已结束',409);
+              const sample=styled.artifacts[0];
+              check(styled.artifacts.length===1 && /^视觉方向样张-[a-f0-9-]{36}\.json$/u.test(sample?.name) &&
+                /^[\da-f]{64}$/u.test(styled.source) && styled.total>0,'方向样张不完整',422);
+              const stored=storeFile(live,filename(sample.name),join(dir,sample.name),'text');
+              unpublished.add(disk(live,stored.storageKey));
+              live.artifacts=live.artifacts.filter(a=>a.name!==live.directionStudy?.name);
+              live.artifacts.push({...stored,stage:'layout'});
+              live.directionStudy={name:stored.name,source:styled.source,total:styled.total,edition};
+              live.status=returnStatus;
+              live.owner=null;live.claim=null;live.error=null;
+              delete live.attemptKey;
+              delete live.pendingDeckStyle;
+              note(live,'三套样张已就绪，选定方向后再生成整本 PPTX');
+              save(live);unpublished.clear();prune();claim=null;
+              continue;
+            }
             const newPptx = styled.artifacts.find((a) => a.kind === 'pptx');
             const newBatch = newPptx?.name.match(/^提案-([a-f0-9-]{36})\.pptx$/u)?.[1];
             const pageFiles = styled.artifacts
@@ -749,11 +781,11 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
             const live=get(id);
             check(live?.claim===claim,'该次运行已结束',409);
             check(newPptx && newBatch && styled.pages>0 && pageFiles.length===styled.pages &&
-              pageFiles.every((a,i)=>a.renderPage===i+1),
+              pageFiles.every((a,i)=>a.renderPage===i+1) && (!studySource || styled.pages===live.directionStudy?.total),
               '整本导出页面不完整，已保留原稿',422);
             if (live.artifacts.some(a=>a.kind==='pptx' || a.stage==='final')) protectVersion(live,{status:returnStatus});
             live.artifacts=live.artifacts.filter(a=>a.stage!=='final' &&
-              (a.stage!=='layout' || isManuscriptSupport(a.name)));
+              (a.stage!=='layout' || (!a.talkPlan && isManuscriptSupport(a.name)) || a.name===live.directionStudy?.name));
             const storedOutputs = styled.artifacts.map((a) => {
               const name = filename(a.name);
               const stored = storeFile(live, name, join(dir, name), a.kind);
@@ -761,11 +793,13 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
               return {
                 ...stored,
                 stage: 'layout',
+                ...(a.talkPlan && {talkPlan:true,originalChanges:input.previousLayoutChanges}),
                 ...(Number.isInteger(a.renderPage) ? { renderPage: a.renderPage } : {}),
               };
             });
             live.artifacts.push(...storedOutputs);
             live.deckStyle=nextStyle;
+            live.deckEdition=edition || 'full';
             live.layoutFromManuscript=true;
             live.layoutChanges=styled.layoutChanges || [];
             live.stage='layout';
@@ -997,6 +1031,7 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
             }), '视觉阶段需要每方向三张同版主视觉及完整复核推荐', 422);
           }
           const final=p.stage==='final' ? result.finalReview : null;
+          const activeDraft=manuscriptArtifact(live.artifacts);
           const refined=final?.protocol===finalProtocol && ['ready','blocked'].includes(final.outcome);
           if (refined) {
             check(final.auditComplete===true && Array.isArray(final.pages) &&
@@ -1036,6 +1071,8 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
             return {
               ...stored, ...(strategyHash ? {strategyHash} : {}),
               stage,
+              ...(activeDraft?.talkPlan && refined && a.finalLayout && name.startsWith('终审逐页稿-') &&
+                {talkPlan:true,originalChanges:activeDraft.originalChanges || []}),
               ...(stage==='layout' && Number.isInteger(a.renderPage) ? {renderPage:a.renderPage} : {}),
               ...(p.stage === 'visual' && a.visual ? {visual:a.visual} : {}),
               ...(typeof a.text === 'string' ? { text: a.text } : {}),
@@ -1298,7 +1335,8 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
     const start=stages.indexOf(target);
     if (start<=stages.indexOf('layout')) {
       delete p.awaitingLayoutReview;
-      if(start<stages.indexOf('layout')) delete p.deckStyle;
+      delete p.directionStudy;
+      if(start<stages.indexOf('layout')) {delete p.deckStyle;delete p.deckEdition;}
     }
     for (const stage of stages.slice(start)) bumpVersion(p,stage);
     const keepDraft=target==='layout' && p.layoutFromManuscript && !p.layoutDraftOnly;
@@ -1516,7 +1554,7 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       p.copyReview = null; delete p.copyHandoff;
       if(p.fullProposal) delete p.creativeTeam;
       p.layoutChanges=[]; p.visualRevisions=0; delete p.finalReturn; delete p.finalReview;
-      delete p.awaitingLayoutReview; delete p.deckStyle;
+      delete p.awaitingLayoutReview; delete p.directionStudy; delete p.deckStyle; delete p.deckEdition;
       p.directions = [];
       p.choice = null;
       p.visualAdoption = null;
@@ -1533,6 +1571,23 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
           ...(continuing && question ? { question } : {}),
         });
       note(p, '已保存前版，沿用原简报重新研究' + (text ? '：' + text.slice(0, 180) : ''));
+    } else if (kind==='study_directions' || kind==='choose_direction') {
+      check(!p.fullProposal && !p.creativeTeam && input.expectedRevision===p.revision && !p.claim && ['waiting','done'].includes(p.status) &&
+        ['layout','final'].includes(p.stage) && !p.layoutMaterialsOnly && manuscriptArtifact(p.artifacts) &&
+        typeof runLayout==='function','当前逐页稿不可用或版本已更新，请刷新后再试',409);
+      const studyOnly=kind==='study_directions';
+      check(!studyOnly || ['','full','talk','director'].includes(text),'不支持的提案用途');
+      const [style,source,extra]=text.split('/');
+      if (!studyOnly) {
+        check(artDirections.some(d=>d.id===style) && extra===undefined && source && source===p.directionStudy?.source &&
+          p.artifacts.some(a=>a.name===p.directionStudy.name && a.stage==='layout'),'样张已失效，请重新生成',409);
+      }
+      const edition=studyOnly ? (['director','talk'].includes(text)?text:'full') : (p.directionStudy?.edition || 'full');
+      p.pendingDeckStyle={returnStatus:p.status,studyOnly,edition,
+        ...(!studyOnly && {style,studySource:source})};
+      p.status='running';
+      p.error=null;
+      note(p,studyOnly?'制作三套视觉方向样张':'已选「'+DECK_STYLE_LABELS[style]+'」，正在排版整本提案');
     } else if (kind==='review_direction') {
       check(input.expectedRevision===p.revision && !p.claim && p.stage==='layout' && p.status==='waiting' &&
         p.awaitingLayoutReview && p.artifacts.some(a=>a.kind==='pptx' && a.stage==='layout'),
@@ -1541,7 +1596,7 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       p.stage='final'; p.status='running';
       note(p,'已确认本版排版，送交终审');
     } else if (kind === 'deck_style') {
-      check(DECK_STYLES.includes(text), '不支持的提案风格');
+      check(!p.fullProposal && !p.creativeTeam && DECK_STYLES.includes(text) && !artDirections.some(d=>d.id===text), '不支持的提案风格');
       check(!p.claim && ['waiting','done'].includes(p.status) && ['layout', 'final'].includes(p.stage), '当前状态暂不支持切换版式风格', 409);
       check(typeof runLayout === 'function', '当前工作台缺少排版执行器', 409);
       check(

@@ -160,3 +160,19 @@ test('exclusive requests do not add hand-held images, convenience store exclusio
   }
   assert(pack('饮料包装，不要便利店冷藏柜').available.includes('store'));
 });
+
+test('高速立柱与城市大屏各自响应明确投放要求，不改变包装或默认推荐',async()=>{
+  assert.deepEqual(kv('只投高速公路高炮').available,['highway']);
+  assert.deepEqual(kv('只投户外高炮').available,['highway']);
+  assert.deepEqual(kv('只投城市户外大屏').available,['outdoor']);
+  assert.deepEqual(kv('户外大屏和高速公路广告牌').recommended,['outdoor','highway']);
+  assert(!kv('禁止投放高炮，只做手机开屏').available.includes('highway'));
+  assert(!kv('高速充电器新品上市').recommended.includes('highway'));
+  assert(!pack('新年饮料包装，高速公路高炮').available.includes('highway'));
+  const [,mock]=derivativeSpecsForDirection({outputKind:'kv',directionIndex:0,brief:'只投高速公路高炮'});
+  assert.equal(mock.scene,'highway');
+  assert.match(mock.prompt,/高速公路.*立柱/u);
+  const {supportsPhotoScene}=await import('./brainstorm-engine.mjs');
+  assert(supportsPhotoScene('kv','highway'));
+  assert(!supportsPhotoScene('packaging','highway','box'));
+});

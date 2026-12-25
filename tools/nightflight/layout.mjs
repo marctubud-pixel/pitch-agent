@@ -1,3 +1,7 @@
+import {summarizeTalk} from './talk-editor.mjs';
+import {bindApprovedCopy,editForStage,readScript} from './editorial.mjs';
+import {applyManuscriptEdits} from './layout-pages.mjs';
+import {directions} from './direction-studies.mjs';
 import {projectTheme} from './layout-theme.mjs';
 import {chromiumPath} from './runtime-dependencies.mjs';
 import { constants } from 'node:fs';
@@ -7,7 +11,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildProposalOutline } from './proposal-outline.mjs';
-import { readManuscriptPlan } from './manuscript.mjs';
+import { readManuscriptPlan, collectManuscriptMaterials } from './manuscript.mjs';
 import { normalizeDeckStyle, renderHtmlDeck } from './html-deck.mjs';
 
 const app = fileURLToPath(new URL('../../apps/workbench-preview/', import.meta.url));
@@ -145,22 +149,58 @@ export function layoutEdits(project) {
   return edits;
 }
 
-export async function runLayout({ project, dir, onEvent = () => {}, signal = new AbortController().signal, reviewDraft, style }) {
+export async function runLayout({ project, dir, onEvent = () => {}, signal = new AbortController().signal, reviewDraft, style, studyOnly=false, studySource, edition='full', scriptFolder }) {
   signal.throwIfAborted();
   const root = await realpath(dir);
-  const edits=reviewDraft ? [] : layoutEdits(project);
-  const manuscript = reviewDraft ?? await readManuscriptPlan(project,root);
+  let edits=reviewDraft ? [] : layoutEdits(project);
+  let manuscript = reviewDraft ?? await readManuscriptPlan(project,root);
+  const directed=edition==='director';
+  const projecting=(directed || edition==='talk') && (studyOnly || studySource);
+  if(projecting && manuscript) {
+    if(reviewDraft) {
+      const {materials}=await collectManuscriptMaterials(project,root);
+      manuscript=bindApprovedCopy(manuscript,materials.copy.directions);
+    }
+    const input=applyManuscriptEdits(manuscript,edits);
+    manuscript=editForStage(input,directed?undefined:await readScript(input,scriptFolder),{directed});
+    // The stored projection already includes these changes, in source page coordinates.
+    edits=[];
+    onEvent((directed?'创意总监 · ':'现场提案 · ')+manuscript.sourceCount+' 页编为 '+manuscript.pages.length+' 页，详细内容放入演讲备注');
+  }
   if (project.layoutFromManuscript && !manuscript) throw Error('未取得本版逐页稿，请先编稿');
   const outline = manuscript ? null : await buildProposalOutline(project, root);
   const theme = await projectTheme(project,root,manuscript?.project.carriers[0] || outline?.kind || project.proposalKind,signal);
   if (manuscript) {delete theme.agencyLogo;delete theme.agencyName;}
   const sections = manuscript || outline ? [] : await readSources(project, root);
   const imageIndex = manuscript
-    ? {pages:[{images:[...manuscript.figures.map(f=>f.name), ...(manuscript.derivatives ?? []).map(f=>f.name)]}]}
+    ? {pages:[{images:[...manuscript.figures.map(f=>f.name), ...(manuscript.derivatives ?? []).map(f=>f.name), ...(manuscript.peerImages ?? []).map(f=>f.name)]}]}
     : outline;
   const images = imageIndex ? await readOutlineImages(imageIndex, project, root) : [];
 
   const requestedStyle = style ?? project.deckStyle;
+  if (studyOnly || studySource) {
+    if (!manuscript) throw Error('请先完成逐页稿再生成方向样张');
+    // Bind to the actual text, theme, ordered asset bytes and any manual changes.
+    const source = createHash('sha256').update(JSON.stringify({
+      version:6,edition,manuscript,edits,theme,assets:images.map(({id,data,alt})=>
+        [id,alt,createHash('sha256').update(data).digest('hex')]),
+    })).digest('hex');
+    if (studySource && studySource!==source) throw Error('逐页稿、图片或主题已变化，请重新生成三套样张');
+    if (studyOnly) {
+      const studies=[];
+      for(const {id,name,description} of directions) {
+        signal.throwIfAborted();
+        onEvent('样张 '+(studies.length+1)+' / '+directions.length+' · '+name);
+        const pages=await renderHtmlDeck({title:project.title,manuscript,images,theme,edits,style:id,
+          signal,previewOnly:true});
+        if (!pages.length) throw Error('方向样张为空，请检查逐页稿');
+        studies.push({id,name,description,pages});
+      }
+      const name='视觉方向样张-'+randomUUID()+'.json';
+      await writeFile(join(root,name),JSON.stringify({source,total:manuscript.pages.length,studies,edition,summary:summarizeTalk(manuscript),sourceCount:manuscript.sourceCount,curated:manuscript.curated}),{flag:'wx',signal});
+      return {artifacts:[{kind:'text',name}],source,total:manuscript.pages.length};
+    }
+  }
   if (manuscript && requestedStyle !== 'legacy') {
     const resolvedStyle = normalizeDeckStyle(requestedStyle);
     const id = randomUUID();
@@ -187,6 +227,12 @@ export async function runLayout({ project, dir, onEvent = () => {}, signal = new
         onEvent,
       });
       signal.throwIfAborted();
+      if(projecting) {
+        const projection='逐页稿-'+id+'.plan.json';
+        await writeFile(join(root,projection),JSON.stringify(manuscript),{flag:'wx',mode:0o600,signal});
+        created.push(projection);
+        artifacts.push({kind:'text',name:projection,talkPlan:true});
+      }
       await writeFile(tmp, rendered.pptxBuffer, { flag: 'wx', signal });
       onEvent('已排成 ' + rendered.deck.pages.length + ' 页，正在保存可编辑 PPTX 与 HTML 演示');
       await writeFile(join(root, htmlName), rendered.htmlContent, { flag: 'wx', signal });
