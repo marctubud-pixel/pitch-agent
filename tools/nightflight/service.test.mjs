@@ -1245,7 +1245,10 @@ test('proposal drafts survive restart, isolate inputs and are consumed only by s
   srv.close();srv=createNightflight({root});
   const saved=(await call('/abc')).data.draft;
   assert.deepEqual(saved,{...original,id:'abc',version:2,brief:'第二稿'});
-  assert.equal((await call('')).data.drafts.length,2);
+  const drafts=(await call('')).data.drafts;
+  assert.equal(drafts.length,2);
+  assert.equal(drafts.find(d=>d.id==='abc').purpose,'脑暴 1 张');
+  assert.equal(drafts.find(d=>d.id==='def').purpose,'KV 提案');
   assert.equal((await localRequest(srv,'/api/projects')).data.projects.length,0);
   assert.equal((await call('/abc',{...original,version:2,attachments:[{name:'../bad.exe',data:'YQ=='}]})).status,400);
   assert.equal((await call('/abc',{version:1,discard:true})).status,409);

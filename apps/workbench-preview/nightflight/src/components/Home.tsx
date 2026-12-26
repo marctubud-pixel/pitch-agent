@@ -58,13 +58,14 @@ function ProposalDrafts({shelf}: {shelf: DraftShelf}) {
   const [confirm, setConfirm] = useState<DraftInfo>();
   if (!rows.length && !waiting.length && !problem) return null;
   function row(item: DraftInfo, latest = false) {
-    const time = new Date(item.updatedAt).toLocaleString('zh-CN', {month:'numeric', day:'numeric',hour:'2-digit',minute:'2-digit'});
+    const time = new Date(item.updatedAt).toLocaleString('zh-CN', {month:'numeric', day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
     const confirming = confirm?.id === item.id && confirm.version === item.version;
     return <div key={item.id} className="proposal-draft">
       <button type="button" className="recent-work" disabled={busy || confirming}
-        title={item.title + ' · ' + time} onClick={()=>resume(item.id)}>
+        title={[item.title,item.purpose,time].filter(Boolean).join(' · ')} onClick={()=>resume(item.id)}>
         <span>{latest ? '继续草稿' : time}</span><strong>{item.title}</strong>
-        {!!item.fileCount && <span>{item.fileCount} 个附件</span>}
+        {item.purpose && <span>{item.purpose}</span>}
+        {!!item.fileCount && !item.purpose?.startsWith('脑暴') && <span>{item.fileCount} 个附件</span>}
         <Icon name="arrow" size={16}/>
       </button>
       {confirming ? <div className="draft-confirm">

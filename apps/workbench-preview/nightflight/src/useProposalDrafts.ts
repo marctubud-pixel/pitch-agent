@@ -5,7 +5,7 @@ import { originalDirection, restoreDirection } from './components/brainstormProp
 
 const path = '/api/proposal-drafts';
 const endpoint = (id: string) => path + '/' + encodeURIComponent(id);
-export type DraftInfo = { id: string; title: string; version: number; updatedAt: string; fileCount: number };
+export type DraftInfo = { id: string; title: string; version: number; updatedAt: string; fileCount: number; purpose?: string };
 type Content = { brief: string; files: File[]; outline: OutlineSelection; sprint: boolean };
 type Attachment = { name: string; data: string; direction?: string };
 type Stored = Omit<Content, 'files'> & { id: string; version: number; attachments: Attachment[] };

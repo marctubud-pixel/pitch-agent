@@ -2267,7 +2267,7 @@
       "reason": "有研究章节但摘要仍待编辑时，保留从同版研究底稿重试的入口。"
     },
     "apps/workbench-preview/nightflight/src/components/Home.tsx": {
-      "sha256": "ad9a52ff65f0f813ace35c767671868dc9d57b722edd48c8a5bea3d1296ee024",
+      "sha256": "fe0e0deab48361b97421a5052ebadeceaa55707d18d8279cf09ce1ec7c5d59c3",
       "reason": "本机草稿与恢复、脑暴作品勾选或提案文件下载标识。"
     },
     "apps/workbench-preview/nightflight/src/components/Library.tsx": {

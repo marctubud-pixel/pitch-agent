@@ -5,7 +5,7 @@ export function proposalDrafts(db,{check,parseAttachments,now,safeId}) {
     id TEXT PRIMARY KEY,version INTEGER NOT NULL,title TEXT NOT NULL,
     updatedAt TEXT NOT NULL,fileCount INTEGER NOT NULL,content TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS proposal_draft_files(id TEXT PRIMARY KEY,files TEXT NOT NULL);`);
-  const head=db.prepare('SELECT version,fileCount,title FROM proposal_drafts WHERE id=?');
+  const head=db.prepare("SELECT version,fileCount,json_extract(content,'$.brainCount') AS brainCount FROM proposal_drafts WHERE id=?");
   const remove=id=>{
     db.prepare('DELETE FROM proposal_draft_files WHERE id=?').run(id);
     db.prepare('DELETE FROM proposal_drafts WHERE id=?').run(id);
@@ -17,13 +17,14 @@ export function proposalDrafts(db,{check,parseAttachments,now,safeId}) {
   }
   function read(id){
     if(id===undefined)return {drafts:db.prepare(
-      "SELECT id,version,title,updatedAt,fileCount FROM proposal_drafts WHERE title<>'' ORDER BY updatedAt DESC,rowid DESC"
+      "SELECT id,version,title,updatedAt,fileCount,json_extract(content,'$.purpose') AS purpose FROM proposal_drafts WHERE title<>'' ORDER BY updatedAt DESC,rowid DESC"
     ).all()};
     check(safeId.test(id),'草稿编号无效');
     const row=db.prepare('SELECT content,version FROM proposal_drafts WHERE id=?').get(id);
     check(row,'草稿已删除或已提交',404);
     const files=db.prepare('SELECT files FROM proposal_draft_files WHERE id=?').get(id);
-    return {draft:{id,version:row.version,...JSON.parse(row.content),attachments:files?JSON.parse(files.files):[]}};
+    const {brief,sprint,outline}=JSON.parse(row.content);
+    return {draft:{id,version:row.version,brief,sprint,outline,attachments:files?JSON.parse(files.files):[]}};
   }
   function write(id,input){
     check(typeof id==='string' && safeId.test(id),'草稿编号无效');
@@ -38,7 +39,7 @@ export function proposalDrafts(db,{check,parseAttachments,now,safeId}) {
         outline.include.length<=12 && outline.include.every(k=>typeof k==='string' && k.length<=60) &&
         typeof outline.singleTouchpoint==='boolean' && (outline.classic==null || typeof outline.classic==='boolean'),'请检查提案结构');
       const {kind,include,singleTouchpoint,classic}=outline;
-      const content=JSON.stringify({brief,sprint,outline:{kind,include,singleTouchpoint,classic}});
+
       let count=previous?.fileCount??0;
       if(attachments!==undefined){
         check(Array.isArray(attachments)&&attachments.every(f=>typeof f?.name==='string' &&
@@ -47,6 +48,10 @@ export function proposalDrafts(db,{check,parseAttachments,now,safeId}) {
         files=attachments.map(({name,data,direction})=>({name,data,direction}));
         count=files.length;
       }
+      const brainCount=files ? files.filter(f=>f.direction).length : previous?.brainCount??0;
+      const purpose=brainCount ? '脑暴 '+brainCount+' 张' : kind==='packaging' ? '包装提案' :
+        sprint && !count && !include.length && !singleTouchpoint && !classic ? '10 张 KV' : kind==='kv' ? 'KV 提案' : '简报';
+      const content=JSON.stringify({brief,sprint,outline:{kind,include,singleTouchpoint,classic},brainCount,purpose});
       const title=brief.trim().split(/\r?\n/,1)[0].slice(0,70) || (count ? files?.[0]?.name||'含附件的草稿' : '');
       record=[id,version,title,now(),count,content];
     }

@@ -11,12 +11,14 @@
 .proposal-drafts + .recent-work { margin-top:4px }
 .proposal-draft { display:flex; align-items:center; gap:0 16px; flex-wrap:wrap }
 .proposal-draft .recent-work { flex:1; min-width:0; margin:0; max-width:100%; border:0 }
-.proposal-drafts button:not(.recent-work),.proposal-drafts summary { font-size:13px; color:var(--term-fg); cursor:pointer; padding-block:7px }
+.work-home .proposal-drafts details, .work-home .proposal-drafts details > summary { color:#fff }
+.work-home .proposal-drafts button:not(.recent-work),.work-home .proposal-drafts summary { font-size:13px; color:#fff; cursor:pointer; padding-block:7px }
 .proposal-drafts button:not(.recent-work):hover,.proposal-drafts summary:hover { text-decoration:underline }
 .proposal-drafts summary:focus-visible { outline:2px solid white }
 .proposal-drafts [role=alert] { overflow-wrap:anywhere }
 .draft-confirm { display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px; flex-basis:100% }
 @media (max-width:720px) {
   .work-home .proposal-drafts { max-width:100% }
-  .proposal-draft .recent-work { gap:8px }
+  .work-home .proposal-draft .recent-work { gap:4px 10px; flex-wrap:wrap }
+  .proposal-draft .recent-work strong { max-width:100% }
 }
