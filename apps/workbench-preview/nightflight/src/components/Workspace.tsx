@@ -1,3 +1,4 @@
+import {proposalDownload} from './proposalDownload';
 import { useState } from 'react';
 import type { ExecutionEvent, StageId } from '../types';
 import { STAGES, STAGE_BY_ID } from '../data/project';
@@ -474,11 +475,12 @@ export function Workspace({
           <p className="empty">版式完成后，可在这里翻看预览并下载可编辑 PPTX。</p>
         )}
         {decks.length>0 && p.delivery && !p.delivery.cleared && <p className="nf-clearance">{p.delivery.reason}</p>}
-        {decks.map((f) => (
-          <a className="btn lib-entry" key={f.url} href={safeURL(f.url)} download={f.name}>
-            {p.delivery && !p.delivery.cleared ? '下载待核稿 PPTX ↓' : '下载可编辑 PPTX ↓'}
-          </a>
-        ))}
+        {decks.map(f => {
+          const download=proposalDownload(p,f);
+          return download.href && <a className="btn lib-entry" key={f.url} href={download.href} download={download.name}>
+            下载{decks.length===1 ? download.label+' PPTX' : download.name} ↓
+          </a>;
+        })}
 
         <h2 className="col-title col-title-gap">过往资料</h2>
         {p.attachments?.length ? (

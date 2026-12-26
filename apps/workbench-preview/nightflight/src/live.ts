@@ -300,6 +300,7 @@ export function canLock(p:Project){
 }
 export interface Project extends Summary {
   focus?:LockedProposal;
+  opinionDraft?:{token:string;version:number;text:string};
   strategicRoutes?: Commerce[];
   fullProposal?: boolean;
   kvSprint?: boolean;
@@ -402,12 +403,12 @@ export function phase(p: Project, s: StageId) {
 export const stageLabel = (p: Project, s: StageId) =>
   s === p.stage ? projectStatus(p) : phase(p, s) === 'done' ? '已完成' : '未开始';
 export const endpoint = (id: string) => '/api/projects/' + encodeURIComponent(id);
-export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal, keepalive=false): Promise<T> {
   const r = await fetch(
     path,
     body === undefined
       ? { cache: 'no-store', signal }
-      : { signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      : { signal, keepalive, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
   );
   const data = await r.json().catch(() => ({ error: '本地服务未返回项目数据' }));
   if (!r.ok || data.error)

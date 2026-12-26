@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useProposalDrafts } from './useProposalDrafts';
 import { LogBar } from './components/LogBar';
 import { TopBar } from './components/TopBar';
 import { Home } from './components/Home';
-import { defaultOutline, type OutlineSelection, StartScreen, ModeScreen } from './components/StartScreen';
+import { defaultOutline, deliveryLimit, type OutlineSelection, StartScreen, ModeScreen } from './components/StartScreen';
 import { Workspace } from './components/Workspace';
 import { KVSelection } from './components/KVSelection';
 import { ProposalDesk } from './components/ProposalDesk';
@@ -48,11 +49,9 @@ export function App() {
     [err, error] = useState(''),
     [connection, setConnection] = useState(''),
     [busy, setBusy] = useState(false);
-  const [brief, setBrief] = useState(''),
-    [files, setFiles] = useState<File[]>([]),
-    [outline, setOutline] = useState<OutlineSelection>(defaultOutline),
-    draft = useRef(crypto.randomUUID()),
-    lock = useRef(false);
+  const drafts = useProposalDrafts(localWorkbench, route, busy);
+  const {brief, files, outline, sprint, queue} = drafts.doc;
+  const lock = useRef(false);
   const brainstormOrigin = useRef<{route:string; text:string; files:File[]; target?:'kv'|'packaging'}>({
     route:'/', text:'', files:[],
   });
@@ -75,7 +74,7 @@ export function App() {
   const id = routePath.startsWith('/p/') ? routePath.slice(3) : '',
     workspace = !!id && p?.id === id,
     start = route === '/new',
-    mode = route === '/mode' && !!brief;
+    mode = route === '/mode' && (!!brief.trim() || files.length > 0);
   useEffect(() => {
     const fn = () => setRoute(hash());
     window.addEventListener('hashchange', fn);
@@ -168,19 +167,8 @@ export function App() {
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [library, detail, log]);
-  function newProject() {
-    setBrief('');
-    setFiles([]);
-    setOutline(defaultOutline);
-    draft.current = crypto.randomUUID();
-    navigate('/new');
-  }
+  const newProject = drafts.start;
   function brainstorm(text = '', attachments: File[] = [], options?: OutlineSelection) {
-    if (start && options) {
-      setBrief(text);
-      setFiles(attachments);
-      setOutline(options);
-    }
     brainstormOrigin.current = {route:route || '/', text:text === '请根据随附的 Brief 制作提案。' ? '' : text, files:attachments, target:options?.kind || undefined};
     navigate('/brainstorm');
   }
@@ -210,16 +198,19 @@ export function App() {
     setBusy(true);
     error('');
     try {
+      const draftVersion = await drafts.flush();
       const attachments = await Promise.all(files.map(encodeFile));
       const d = await api<{ project: Project }>('/api/projects', {
-        id: draft.current,
-        brief,
+        id: queue.id,
+        draftVersion,
+        brief: brief.trim() || '请根据随附的 Brief 制作提案。',
         mode: m,
         ...(m === 'auto' && fullProposal ? { fullProposal: true, proposalKind: 'kv', ...(kvSprint ? { kvSprint:true } : {}) } : outline.kind ? { proposalKind: outline.kind } : {}),
         ...(outline.include.length || outline.singleTouchpoint
           ? { outlineOptions: { include: outline.include, singleTouchpoint: outline.singleTouchpoint } } : {}),
         attachments,
       });
+      drafts.created();
       navigate('/p/' + d.project.id);
     } catch (e) {
       error(String(e));
@@ -272,18 +263,15 @@ export function App() {
   const streams = workspace ? buildExecutionStreams(p) : { primary: [], all: [] };
   const botStatus = workspace ? (p.creativeTeam ? teamStatus(p) : deriveBotStatus(p, streams.primary)) : undefined;
   const chatMessages = workspace && (!p.creativeTeam || p.fullProposal) ? deriveChatMessages(p) : [];
+  if (drafts.opening && (route === '/new' || route === '/mode')) {
+    return <p className="pending" role="status">正在读取草稿…</p>;
+  }
   if (localWorkbench && routePath === '/brainstorm') {
     const source = brainstormOrigin.current;
     return <Suspense fallback={<p className="pending">正在打开创意脑暴…</p>}>
       <Brainstorm initialBrief={source.text} initialFiles={source.files} initialTarget={source.target}
         onBack={() => navigate(source.route)}
-        onAdopt={(text, attachments, target) => {
-          draft.current = crypto.randomUUID();
-          setBrief(text);
-          setFiles(attachments);
-          setOutline({ ...defaultOutline, kind:target });
-          navigate('/new');
-        }} />
+        onAdopt={(text, attachments, target) => newProject(text, attachments, { ...defaultOutline, kind: target })} />
     </Suspense>;
   }
   if (routePath === '/reference/qingyu/visual') return (
@@ -318,7 +306,7 @@ export function App() {
         onHome={() => navigate('/')}
         chatOpen={chat}
         onToggleChat={() => setChat(!chat)}
-        onReset={newProject}
+        onReset={() => newProject()}
         onBrainstorm={localWorkbench && !start && !mode
           ? openBrainstorm : undefined}
         onLibrary={() => {
@@ -329,7 +317,7 @@ export function App() {
         unread={!!p && chatMessages.length > seen}
       />
       {routePath === '/library' && <Library projects={projects} close={() => navigate('/')}
-        create={newProject} open={project => navigate('/p/' + project.id)} />}
+        create={() => newProject()} open={project => navigate('/p/' + project.id)} />}
       {(err || connection) && (
         <div className="live-error" role="alert">
           {err || connection}{' '}
@@ -347,7 +335,7 @@ export function App() {
       {routePath !== '/library' && !id && !start && !mode && new URLSearchParams(location.search).has('personal') && (
         <main className="sheet-doc">
           <header className="sheet-head"><h1>我的提案项目</h1>
-            <button className="btn btn-dark" onClick={newProject}>新建提案</button>
+            <button className="btn btn-dark" onClick={() => newProject()}>新建提案</button>
           </header>
           {projects.length === 0 && <p>暂时没有项目。</p>}
           {projects.map(project => (
@@ -362,24 +350,27 @@ export function App() {
       {routePath !== '/library' && !id && !start && !mode && !new URLSearchParams(location.search).has('personal') && (
         <Home
           local={localWorkbench}
+          shelf={drafts.shelf}
           hasProject={projects.length > 0}
           latest={projects[0]?.title}
           onLibrary={() => navigate('/library')}
           onStart={() => (projects[0] ? navigate('/p/' + projects[0].id) : newProject())}
-          onNew={newProject}
+          onNew={() => newProject()}
         />
       )}
       {start && (
         <StartScreen
+          key={queue.id}
+          status={drafts.status}
+          onEdit={(brief, files, outline) => drafts.edit({...drafts.doc, brief, files, outline})}
+          local={localWorkbench}
           initialBrief={brief}
           initialFiles={files}
           initialOutline={outline}
           onBrainstorm={localWorkbench ? brainstorm : undefined}
           projects={projects}
           onSubmit={(b, f, options) => {
-            setOutline(options);
-            setBrief(b);
-            setFiles(f);
+            if (sprint && deliveryLimit(b, f, options)) drafts.edit({...drafts.doc, sprint:false});
             navigate('/mode');
           }}
         />
@@ -387,7 +378,9 @@ export function App() {
       {mode && (
         <ModeScreen
           brief={brief}
-          fileName={null}
+          sprint={sprint}
+          status={drafts.status}
+          onSprintChange={value => drafts.edit({...drafts.doc, sprint:value})}
           attachments={files}
           outline={outline}
           local={localWorkbench}

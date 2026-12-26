@@ -6,10 +6,11 @@ import {phase,safeURL,canLock,type Project,type TeamRoute,type Commerce,type Vis
 import type {Act} from './ChatPanel';
 import {BotCard} from './Bot';
 import {Icon} from './Icon';
+import {proposalVersion,reviewItems,routeStatus} from './proposalVersion';
 import './ProposalDesk.css';
+import './ProposalVersion.css';
 
 type Navigate=(stage:StageId, sub?:string)=>void;
-const labels={A:'主推',B:'备选一',C:'备选二'};
 const picture=(p:Project,file:string)=>safeURL(p.artifacts.find(a=>a.name===file && a.kind==='image')?.url ?? '');
 export function titleOnly(c:{id:string;title:string}){
   return c.title.replace(new RegExp('^'+c.id+'[｜|　 .、·-]+','u'),'');
@@ -51,28 +52,12 @@ export function StrategyGrid({plans,headings,brief=false}:{plans:Commerce[];head
   )}</>;
 }
 
-function routeStatus(team:CreativeTeam|undefined,key:string) {
-  const review=team?.audit?.byRoute?.[key];
-  if(!review)return '';
-  const labels={ready:'复验通过',revise:'待精修',hold:'待核上游',limit:'修订到限',failed:'补拍待核'};
-  return labels[review.state];
-}
-
-function reviewItems(team:CreativeTeam,route:TeamRoute) {
-  const reviews=(team.audit?.reports||[]).filter(row=>row.key.startsWith(route.key+'　'));
-  const issues=reviews.flatMap(row=>row.issues.map(text=>{
-    const match=/^P(\d+)　(必改 · )?/u.exec(text);
-    return {role:row.role, text:text.slice(match?.[0].length || 0),page:Number(match?.[1]||0),required:!!match?.[2]};
-  }));
-  const pages=Array.from(new Set(issues.filter(i=>i.required).map(i=>i.page))).sort((a,b)=>a-b);
-  return {reviews,pages,issues};
-}
-
 export function PlansGallery({p,routes,select,nav,compare=false,act,busy}:{p:Project;act?:Act;busy?:boolean;nav?:ReactNode;routes:TeamRoute[];select:(r:TeamRoute)=>void;compare?:boolean}) {
   const [table,toggle]=useState(compare);
   const commerce=routes.map(r=>r.commerce).filter((d):d is Commerce=>!!d);
   const detailed=commerce.length===3;
   const showing=detailed && table;
+  const cards=routes.map(r=>({r,...proposalVersion(p,r)}));
   return <section className={'pd-plans'+(showing?' pd-comparing':'')}>
     <div className="pd-section-title">
       {nav || <h2>{showing?'策略对比':'一主两备'}</h2>}
@@ -82,10 +67,10 @@ export function PlansGallery({p,routes,select,nav,compare=false,act,busy}:{p:Pro
       </div>}
     </div>
     {!showing && <div className="pd-gallery">
-      {routes.map(r=><article key={r.key}>
-        <button type="button" className="pd-open" onClick={()=>select(r)} aria-label={'查看 '+r.key+' 版提案 '+r.theme}>
+      {cards.map(({r,role,status,warning})=><article key={r.key}>
+        <button type="button" className="pd-open" onClick={()=>select(r)} aria-label={'查看 '+r.key+' 版提案 '+r.theme+'，'+role+'，'+status}>
           <div className="pd-print"><img src={picture(p,r.kv)} alt={r.theme}/></div>
-          <div className="pd-label"><b>{r.key}　{labels[r.key]}</b><span>{p.focus?.key===r.key?(p.delivery?.cleared?'已定稿':'已选定'):routeStatus(p.creativeTeam,r.key)||'看提案'} ↗</span></div>
+          <div className="pd-label"><b>{r.key}　{role}</b><span className={warning?'pv-warning':undefined}>{status} ↗</span></div>
           <h3>{r.theme}</h3>
         </button>
         <p>{summary(r)}</p>
@@ -93,9 +78,10 @@ export function PlansGallery({p,routes,select,nav,compare=false,act,busy}:{p:Pro
           onClick={()=>act('lock_route','',[],{route:r.key})}>选定 {r.key} 案</button>}
       </article>)}
     </div>}
-    {showing && <StrategyGrid plans={commerce} headings={routes.map(r=>
-      <button key={r.key} type="button" className="pd-col-open" aria-label={'查看 '+r.key+' 版提案 '+r.theme} onClick={()=>select(r)}>
-        <span>{r.key}　{labels[r.key]}　↗</span>{r.theme}
+    {showing && <StrategyGrid plans={commerce} headings={cards.map(({r,role,status,warning})=>
+      <button key={r.key} type="button" className="pd-col-open" aria-label={'查看 '+r.key+' 版提案 '+r.theme+'，'+role+'，'+status} onClick={()=>select(r)}>
+        <span>{r.key}　{role}　↗</span>{r.theme}
+        <span className={warning?'pv-warning':undefined}>{status}</span>
       </button>)} brief/>}
   </section>;
 }

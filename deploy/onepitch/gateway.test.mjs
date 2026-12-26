@@ -38,7 +38,7 @@ test('private gateway authenticates downloads and revokes the active cookie',asy
   assert.equal(login.statusCode,303);
   const header=login.headers['set-cookie'][0];assert.match(header,/HttpOnly/);assert.match(header,/Secure/);
   const cookie=header.split(';')[0];assert.equal((await send(path,'GET',{cookie})).statusCode,200);
-  for (const local of ['/api/brainstorm','/api//brainstorm/catalog','/api/projects/../brainstorm/recommend']) {
+  for (const local of ['/api/proposal-drafts','/api//proposal-drafts/one','/api/brainstorm','/api//brainstorm/catalog','/api/projects/../brainstorm/recommend']) {
     assert.equal((await send(local,'GET',{cookie})).statusCode,404);
     assert.equal((await send(local,'POST',{cookie,origin})).statusCode,404);
   }

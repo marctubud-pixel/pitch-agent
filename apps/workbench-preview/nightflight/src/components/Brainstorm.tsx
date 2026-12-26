@@ -4,10 +4,12 @@ import { Logo } from './TopBar';
 import { LogBar } from './LogBar';
 import { Box } from 'lucide-react';
 import { Icon } from './Icon';
-import { B, code, maxParents, message, modes, note, refPayload, targets, where,
+import { B, maxParents, message, modes, note, refPayload, targets, where,
   type Director, type Draft, type Mode, type Piece, type Reply, type Round, type Session, type Summary, type Target } from './brainstormTypes';
 import { BrainstormDialog, DownloadText } from './BrainstormDialog';
 import { BrainstormGallery } from './BrainstormGallery';
+import { galleryEntries, proposalDraft, proposalEntries, proposalLimit } from './brainstormProposal';
+import type { Entry } from './brainstormArchive';
 import References from './BrainstormReferences';
 import './Brainstorm.css';
 import PhotoStudio from './PhotoStudio';
@@ -74,24 +76,52 @@ function Upload({ file,remove }:{file:File;remove:()=>void}) {
   return <div className="bs-file bs-line">{url&&<img src={url} alt=""/>}<span>{file.name}</span>
     <button aria-label={'移除 '+file.name} onClick={remove}>×</button></div>;
 }
-async function proposalImage(p:Piece) {
-  const response=await fetch(p.url!);
-  if(!response.ok)throw Error('未能读取作品原图。');
-  let blob=await response.blob();
-  if(blob.type==='image/webp'){
-    const im=new Image();
-    im.src=p.url!;await im.decode();
-    const canvas=document.createElement('canvas');
-    canvas.width=im.naturalWidth;canvas.height=im.naturalHeight;
-    const ctx=canvas.getContext('2d');
-    if(!ctx)throw Error('无法将图片转换为 PNG。');
-    ctx.drawImage(im,0,0);
-    blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('无法读取原图。'))));
+function ProposalDialog({entries,dirty,close,onAdopt}:{
+  entries:Entry[]; dirty:boolean; close:()=>void; onAdopt:Props['onAdopt'];
+}){
+  const [target,setTarget]=useState(entries.at(-1)!.round.target);
+  const [pending,setPending]=useState(false);
+  const [error,fail]=useState('');
+  const current=useRef<AbortController|undefined>(undefined);
+  useEffect(()=>()=>current.current?.abort(),[]);
+  async function transfer(){
+    if(current.current)return;
+    const request=new AbortController();
+    current.current=request;
+    setPending(true);fail('');
+    try{
+      const {brief,files}=await proposalDraft(entries,request.signal);
+      if(!request.signal.aborted)onAdopt(brief,files,target);
+    }catch(e){
+      if(!request.signal.aborted)fail(e instanceof TypeError?'读取原图失败，请重试。':message(e));
+    }finally{current.current=undefined;setPending(false)}
   }
-  const suffix=blob.type==='image/jpeg'?'jpg':'png';
-  return new File([blob],'脑暴-'+p.id+'.'+suffix,{type:blob.type});
+  return <BrainstormDialog title="转入新提案" close={close}>
+    <div className="bs-pad">
+      <p>将 {entries.length} 张作品、各自的创意说明和出图时的简报带入同一份提案草稿。</p>
+      <div className="bs-transfer-list">{entries.map(({piece,round,n})=>
+        <div key={piece.id} className="bs-row"><img src={piece.url} alt=""/>
+          <span className="bs-code">{n}</span><span>{piece.title}</span><small>第 {round.number} 轮 · {targets[round.target]}</small>
+        </div>)}</div>
+      {entries.some(e=>e.round.target!==entries[0].round.target)&&
+        <label className="bs-row bs-transfer-target">提案类型
+          <select disabled={pending} value={target} onChange={e=>setTarget(e.target.value as Target)}>
+            <option value="kv">{targets.kv}</option><option value="packaging">{targets.packaging}</option>
+          </select>
+        </label>}
+      <p>因为附有图片，将使用常规提案。提交前可以继续修改，这一步不会启动生成。</p>
+      {dirty&&<p className="bs-warning">下一轮的修改尚未保存。转入会放弃这些修改，可先取消并保存会话。</p>}
+      {error&&<p role="alert" className="bs-warning">{error}</p>}
+      <div className="bs-actions">
+        <button onClick={close}>取消</button>
+        <button disabled={pending} className="btn btn-dark bs-primary" onClick={()=>void transfer()}>
+          {pending?'正在读取作品…':'转入新提案'}
+        </button>
+      </div>
+    </div>
+  </BrainstormDialog>;
 }
-type Confirm = {kind:'retry'; round:Round; piece?:Piece}|{kind:'review';round:Round}|{kind:'start'}|{kind:'adopt'; piece:Piece; round:Round}|{kind:'leave'; go:()=>void};
+type Confirm = {kind:'retry'; round:Round; piece?:Piece}|{kind:'review';round:Round}|{kind:'start'}|{kind:'leave'; go:()=>void};
 
 function SessionMenu({back,create,disabled}:{back:()=>void;create:()=>void;disabled:boolean}) {
   const settings=window.webkit?.messageHandlers?.openModelSettings;
@@ -136,6 +166,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   const [tab,setTab]=useState<'catalog'|'ai'|'refs'>();
   const [hasDirection,setDirectionOpen]=useState(false);
   const [preview,inspect]=useState(false);
+  const [proposal,prepareProposal]=useState<Entry[]>();
   const [enlarged,viewUpload]=useState<Session['uploads'][number]>();
   const [finding,setFinding]=useState<AbortController>();
   const [dropping,drag]=useState(false);
@@ -147,8 +178,12 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
   const revision=useRef(0), root=useRef<HTMLDivElement>(null);
   const rounds=s?.rounds||[], active=rounds.find(r=>r.status==='running');
   const completed=active?.images.filter(p=>p.status==='done').length;
-  const cards=rounds.flatMap(r=>r.images.map((p,index)=>({...p,n:code((r.number-1)*10+index)})));
-  const parents=cards.filter(p=>selected.includes(p.id));
+  const parents=galleryEntries(rounds).filter(e=>selected.includes(e.piece.id)).map(({piece,n})=>({...piece,n}));
+  const overLimit=selected.length>proposalLimit;
+  function adopt(ids:string[]){
+    try {prepareProposal(proposalEntries(rounds,ids));fail('')}
+    catch(e){fail(message(e))}
+  }
   const ids=mode==='free'?[]:selected;
   const missing=mode==='mix'&&ids.length<2?'至少勾选两张，才能融合。':mode==='deepen'&&ids.length!==1?'深化需要且只用一张母图。':
     mode==='extend'&&!ids.length?'请先勾选要延伸的作品。':'';
@@ -274,18 +309,6 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
       case 'start': save(true);break;
       case 'review': action({action:'review',roundId:confirm.round.id});break;
       case 'retry': action({action:'retry',roundId:confirm.round.id,id:confirm.piece?.id});break;
-      case 'adopt': {
-        const {piece:p,round:r}=confirm;
-        void task(async()=>{
-          const file=await proposalImage(p);
-          const composeText=(brief:string)=>[brief,r.seed&&'创意原点　'+r.seed,'脑暴采用方向　'+p.title,p.idea,
-            '请参考所附作品发展提案，品牌与产品信息以原始简报为准。'].filter(Boolean).join('\n\n');
-          const complete=composeText(r.brief);
-          const long=r.brief.length>60000||complete.length>64000;
-          const adopted=long?[file,new File([r.brief],'脑暴原始简报.txt',{type:'text/plain'})]:[file];
-          onAdopt(long?composeText('完整原始简报见附件「脑暴原始简报.txt」。'):complete,adopted,r.target);
-        });
-      }
     }
   }
   const renderUpload=(file:File,index:number)=><Upload key={index} file={file} remove={()=>{
@@ -452,7 +475,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
         session={s} files={images} inputIssue={readIssue} change={refs=>edit({refs})} busy={freeze}/>
     </main>:<main className="bs-main">
       <BrainstormGallery key={version} session={s} selected={selected} select={select} busy={busy} error={error} favorite={favorite}
-        review={round=>ask({kind:'review',round})} retry={(round,piece)=>ask({kind:'retry',round,piece})} adopt={(piece,round)=>ask({kind:'adopt',piece,round})} edit={openSetup}/>
+        review={round=>ask({kind:'review',round})} retry={(round,piece)=>ask({kind:'retry',round,piece})} adopt={id=>adopt([id])} edit={openSetup}/>
     </main>}
     {!setup&&<footer className="bs-bottom">
       {(error||pollError)&&<p className="bs-warning" role="alert">{error||pollError}</p>}
@@ -462,12 +485,17 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
           {active.director?.stage==='reviewing'?'　正在评审':<progress max={10} value={completed}/>}</div>
           <button disabled={busy} className="bs-outline" onClick={()=>action({action:'stop'})}>{active.director?.stage==='reviewing'?'停止评审':'停止生成'}</button></>:
         <><div className="bs-row"><span>勾选 {selected.length} / {maxParents}</span>
-          {!!selected.length&&<><button onClick={()=>select([])}>清空</button>
+          {!!selected.length&&<><button disabled={busy} onClick={()=>select([])}>清空</button>
             <button disabled={busy} onClick={()=>favorite(selected,true)}>收藏勾选作品</button></>}</div>
-          <div className="bs-row"><small>点心形收藏，勾选后可延伸或打包</small>
+          <div className="bs-row">
+            {!selected.length?<small>♡ 收藏备用，勾选 1–{proposalLimit} 张转入新提案</small>:<>
+              {overLimit&&<span className="bs-warning" role="status">转入提案最多 {proposalLimit} 张，请减少勾选。</span>}
+              <button className="btn" disabled={busy||overLimit} onClick={()=>adopt(selected)}>转入新提案 · {selected.length} 张</button>
+            </>}
             <button disabled={busy} className="btn btn-dark bs-primary" onClick={openSetup}>准备下一轮 <Icon name="arrow"/></button></div></>}
       </div>
     </footer>}
+    {proposal&&<ProposalDialog entries={proposal} dirty={dirty} close={()=>prepareProposal(undefined)} onAdopt={onAdopt}/>}
     {enlarged&&<BrainstormDialog title={enlarged.name} kind="bs-wide" close={()=>viewUpload(undefined)}>
       <img className="bs-upload-preview" src={enlarged.url} alt={enlarged.name}/>
     </BrainstormDialog>}
@@ -486,13 +514,13 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
           list(undefined);leave(()=>void task(async()=>load((await api<Reply>(where(h.id))).session)))
         }}><span>{h.title}</span><small>{new Date(h.updatedAt).toLocaleString('zh-CN')}</small></button>)}
       </div></BrainstormDialog>}
-    {confirm&&<BrainstormDialog title={{leave:'还有未保存的修改',start:'开始本轮脑暴',retry:'重试出图',review:'重新评审',adopt:'转入新提案'}[confirm.kind]} close={()=>ask(undefined)}>
+    {confirm&&<BrainstormDialog title={{leave:'还有未保存的修改',start:'开始本轮脑暴',retry:'重试出图',review:'重新评审'}[confirm.kind]} close={()=>ask(undefined)}>
       <div className="bs-pad">
         {confirm.kind==='leave'?'离开会丢失本次未保存的修改。可以先返回保存会话。':
           confirm.kind==='review'?<>
             <p>只重新评审第 {confirm.round.number} 轮的 10 张作品，不重新出图。</p>
             <p>预计调用视觉模型 {reviewCalls(confirm.round.director?.version)} 次，服务重试另计，可能产生费用。已发出的请求在停止后仍可能计费。</p>
-          </>:confirm.kind==='adopt'?'将原始简报、所选方向的创意说明和这张图带入新提案。你可以在提交前继续修改。':<>
+          </>:<>
           <p>{confirm.kind==='retry'?(confirm.piece?'仅重试这张作品。':'只重试本轮未完成项。'):
             targets[draft.target]+' · '+modes[mode]+' · 10 张。本轮使用'+materials+'。'+(!draft.refs.length?'未添加图库参考。':'')}</p>
           {confirm.kind==='start'&&director&&<p className="bs-director-notice">
@@ -505,7 +533,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
           <p className="bs-muted">简报和相关图片将发给已配置的模型，可能收费。停止后，已发出的请求仍可能计费。</p>
         </>}
         <div className="bs-actions"><button onClick={()=>ask(undefined)}>取消</button>
-          <button className="btn btn-dark bs-primary" onClick={go}>{{leave:'放弃修改',start:'确认生成',retry:'确认重试',review:'确认评审',adopt:'转入新提案'}[confirm.kind]}</button></div>
+          <button className="btn btn-dark bs-primary" onClick={go}>{{leave:'放弃修改',start:'确认生成',retry:'确认重试',review:'确认评审'}[confirm.kind]}</button></div>
       </div></BrainstormDialog>}
   </div></div>;
 }

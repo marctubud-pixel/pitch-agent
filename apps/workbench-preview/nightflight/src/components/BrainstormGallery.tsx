@@ -3,24 +3,30 @@ import { BrainstormDirector, directorStatus } from './BrainstormDirector';
 import BrainstormDelivery from './BrainstormDelivery';
 import type { Entry } from './brainstormArchive';
 import { BrainstormDialog, DownloadText } from './BrainstormDialog';
-import { code, maxParents, modes, note, type Session, type Piece, type Round } from './brainstormTypes';
+import { galleryEntries, proposalLimit } from './brainstormProposal';
+import { maxParents, modes, note, type Session, type Piece, type Round } from './brainstormTypes';
 
 const states = { running:'生成中', pending:'排队中', stopped:'已停止', failed:'未完成', done:'完成', partial:'部分完成' };
 export function BrainstormGallery({ session:s, selected, select, busy, error, retry, review, favorite, adopt, edit }: {
   session:Session; selected:string[]; select:(ids:string[])=>void; busy:boolean; error:string;
-  review:(round:Round)=>void; retry:(round:Round,piece?:Piece)=>void; favorite:(ids:string[])=>void; adopt:(piece:Piece,round:Round)=>void; edit:()=>void
+  review:(round:Round)=>void; retry:(round:Round,piece?:Piece)=>void; favorite:(ids:string[])=>void; adopt:(id:string)=>void; edit:()=>void
 }) {
   const [revealed,reveal]=useState('');
   const [roundId,view]=useState('latest'), [pure,blind]=useState(true);
   const [pair,compare]=useState<string[]>([]), [show,open]=useState<string[]>([]);
   const [zoom,enlarge]=useState(''), [info,explain]=useState(false);
   const latest=s.rounds.at(-1)!;
-  const history=s.rounds.flatMap(round=>round.images.map((piece,index)=>({piece,round,n:code((round.number-1)*10+index)})));
+  const history=galleryEntries(s.rounds);
   const get=(id:string)=>history.find(h=>h.piece.id===id);
   const round=s.rounds.find(r=>r.id===roundId) || latest;
   const special=roundId==='favorites'||roundId==='selected';
   const list=history.filter(h=>roundId==='favorites'?s.favorites.includes(h.piece.id):roundId==='selected'?selected.includes(h.piece.id):round===h.round);
   const done=list.filter(h=>h.piece.status==='done'&&h.piece.url);
+  const offerFavorites=!selected.length&&s.favorites.length>0;
+  const canPickAll=s.favorites.length<=proposalLimit&&s.favorites.every(id=>{
+    const piece=get(id)?.piece;
+    return piece?.status==='done'&&piece.url;
+  });
   const [delivery,deliver]=useState<Entry[]>();
   const batch=special||!selected.length?done:history.filter(v=>selected.includes(v.piece.id)&&v.piece.status==='done'&&v.piece.url);
   const [active]=show;
@@ -37,8 +43,8 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
   function controls(id:string) {
     const picked=selected.includes(id),saved=s.favorites.includes(id);
     return <div className="bs-row bs-tight bs-picks">
-      <label title="作为下一轮母图"><input type="checkbox" checked={picked} aria-label={'勾选 '+label(id)}
-        disabled={!picked&&selected.length>=maxParents} onChange={()=>select(picked?selected.filter(v=>v!==id):[...selected,id])}/></label>
+      <label title="勾选后可以转入提案、延伸或打包"><input type="checkbox" checked={picked} aria-label={'勾选 '+label(id)}
+        disabled={!picked&&selected.length>=maxParents} onChange={()=>select(picked?selected.filter(v=>v!==id):[...selected,id])}/>{picked?'已选':'勾选'}</label>
       <button className="bs-fav" title={saved?'移出候选':'收藏为候选'} disabled={busy} aria-label={'候选收藏 '+label(id)} aria-pressed={saved}
         onClick={()=>favorite([id])}>{saved?'♥':'♡'}</button>
       <button title="加入并排比较" aria-label={'比较 '+label(id)} aria-pressed={pair.includes(id)} onClick={()=>toggle(id)}>对比</button>
@@ -67,6 +73,9 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
       <div className="bs-tablist">{[['latest','本轮'],['selected','已勾选 '+selected.length],['favorites','候选收藏 '+s.favorites.length]].map(([key,t])=>
         <button key={key} aria-pressed={roundId===key} onClick={()=>{reveal('');view(key)}}>{t}</button>)}</div>
       <div className="bs-row bs-tight">
+        {offerFavorites&&(canPickAll?
+          <button className="bs-outline" disabled={busy} onClick={()=>select([...s.favorites])}>勾选全部收藏 · {s.favorites.length} 张</button>:
+          roundId!=='favorites'&&<button className="bs-outline" onClick={()=>{reveal('');view('favorites')}}>从收藏中勾选</button>)}
         {!!pair.length&&<><button className="bs-outline" onClick={()=>pair.length===2?display(pair):compare([])}>
           {pair.length===2?'并排查看 ':'待对比 '}{pair.map(label).join(' / ')}</button><button onClick={()=>compare([])}>清除对比</button></>}
         <button onClick={()=>blind(!pure)}>{pure?'看创意':'只看图'}</button>
@@ -93,13 +102,13 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
           onClick={()=>display([p.id])}><img src={p.url} alt={'作品 '+n}/></button>:
           <div className="bs-placeholder"><p>{states[p.status]}</p><small>{p.error}</small>
             {!running&&['failed','stopped'].includes(p.status)&&<button className="bs-outline" disabled={busy} onClick={()=>retry(r,p)}>重试</button>}</div>}
-        <figcaption className="bs-line"><span className="bs-code">{n}</span>{p.url&&controls(p.id)}</figcaption>
+        <figcaption className="bs-line"><span className="bs-code">{n}</span>{p.status==='done'&&p.url&&controls(p.id)}</figcaption>
         {!pure&&<><strong>{p.title}</strong><p className="bs-muted">{p.idea}</p></>}
       </figure>)}
       {!special&&round.status==='running'&&Array.from({length:Math.max(10-list.length,0)},(_,i)=>
         <div className="bs-placeholder" key={i}>正在构思…</div>)}
     </div>
-    {special&&!list.length&&<div className="bs-empty">{roundId==='favorites'?'点图下的心形，留存跨轮候选。':'勾选作品，准备下一轮。'}<br/>
+    {special&&!list.length&&<div className="bs-empty">{roundId==='favorites'?'点图下的心形，留存跨轮候选。':'勾选作品，转入新提案或准备下一轮。'}<br/>
       <button className="bs-outline" onClick={()=>view('latest')}>回到本轮</button></div>}
     {!!show.length&&<BrainstormDialog kind="bs-dark" title={show.map(label).join(' / ')} close={()=>display([])}
       onKeyDown={e=>{
@@ -123,7 +132,7 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
           return <article className="bs-pane" key={id}>
             <button className="bs-image" aria-label="放大原图" onClick={()=>enlarge(p.url||'')}><img src={p.url} alt={n}/></button>
             <div className="bs-line"><div className="bs-row"><span>{n}</span>{controls(id)}</div>
-              <div className="bs-row"><a href={p.url} download>下载原图</a><button className="bs-outline" onClick={()=>deliver([hit])}>延展与打包</button><button className="bs-outline" disabled={busy} onClick={()=>adopt(p,r)}>转入新提案</button></div></div>
+              <div className="bs-row"><a href={p.url} download>下载原图</a><button className="bs-outline" onClick={()=>deliver([hit])}>延展与打包</button><button className="bs-outline" disabled={busy} onClick={()=>adopt(p.id)}>转入新提案</button></div></div>
             {info&&<div className="bs-explain"><strong>{p.title}</strong><p>{p.idea}</p>
               <small>{r.refs.filter(v=>p.refIds.includes(v.id)).map(v=>v.title+'　'+v.take).join(' / ')}</small></div>}
           </article>

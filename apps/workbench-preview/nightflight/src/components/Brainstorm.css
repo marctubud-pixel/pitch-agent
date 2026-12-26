@@ -69,6 +69,11 @@
   padding:12px var(--gutter) max(12px,env(safe-area-inset-bottom));font-size:14px
 }
 .bs-main {padding:22px var(--gutter) 34px}
+.bs-transfer-list {margin:14px 0;border-top:1px solid var(--soft)}
+.bs-transfer-list .bs-row {border-bottom:1px solid var(--soft);padding:7px 0;font-size:14px}
+.bs-transfer-list img {width:42px;height:48px;background:var(--soft)}
+.bs-transfer-list span:not(.bs-code) {flex:1 1 95px}
+.bs-transfer-target {margin-bottom:14px}
 .bs-field{display:block;margin-top:20px}
 .bs-field>span:first-child,.bs-label{display:block;font-weight:600;font-size:15px;margin-bottom:8px}
 .bs-field small {display:block;margin-top:6px}
@@ -123,11 +128,19 @@
   border:1px solid var(--soft);padding:20px;width:min(540px,100%);max-height:48svh;overflow:auto;white-space:pre-wrap;font-size:14px}
 .bs-wall{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px clamp(14px,1.25vw,26px);margin-top:14px}
 .bs-wall .bs-image:not(.logo),.bs-placeholder{height:auto;aspect-ratio:2/3;min-height:0}
-.bs-wall figure{min-width:0}
+.bs-wall figure{min-width:0;container-type:inline-size}
 .bs-wall figcaption{gap:4px;min-height:38px;align-items:center}
 .bs-wall figcaption .bs-code{font-size:14px;color:#53554e}
 .bs-wall figcaption .bs-picks{margin-right:-4px}
 .bs-picks button:not(.logo),.bs-picks label{display:flex;align-items:center;justify-content:center;min-width:30px;padding:4px;min-height:33px;cursor:pointer;font-size:13px}
+.bs-picks label{gap:3px;white-space:nowrap}
+.bs-picks label:has(:checked){font-weight:600}
+.bs-picks label:has(:disabled){opacity:.5;cursor:default}
+@container (max-width:156px){
+  .bs-wall figcaption .bs-picks{gap:0}
+  .bs-wall .bs-picks label,.bs-wall .bs-picks button:not(.logo){min-width:24px;padding-inline:1px;font-size:12px}
+  .bs-wall .bs-picks button.bs-fav{font-size:21px}
+}
 .bs-picks button.bs-fav{font:21px/1 var(--sans)}
 .bs-picks button[aria-pressed=true]{color:var(--brick);font-weight:bold}
 .bs-placeholder{background:#ecebe6;display:flex;gap:12px;padding:12px;align-items:center;justify-content:center;flex-direction:column;text-align:center;color:var(--mute);overflow:auto}

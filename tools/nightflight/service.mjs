@@ -1,3 +1,5 @@
+import {proposalDownloadName} from '../../shared/nightflight-download.mjs';
+import {proposalDrafts} from './proposal-drafts.mjs';
 import {directions as artDirections} from './direction-studies.mjs';
 import {reviewTasks} from './review-tasks.mjs';
 import {revisitRoutes} from './finish-edits.mjs';
@@ -263,7 +265,7 @@ const mime = {
 
 export function createNightflight({ root, visualLibrary, prepareFullStage, runCreativeTeam = runTeamProject, runStage, runLayout, runManuscript, brainstormEngine, brainstormCatalog }) {
   root = resolve(root);
-  const view = p => ({...publicView(p), delivery:deliveryFor(p), canWriteManuscript:typeof runManuscript === 'function'});
+  const view = p => ({...publicView(p), opinionDraft:readDraft(p), delivery:deliveryFor(p), canWriteManuscript:typeof runManuscript === 'function'});
   mkdirSync(root, { recursive: true, mode: 0o700 });
   // SQLite releases this exclusive writer reservation when the process dies.
   const lease = new DatabaseSync(join(root,'nightflight-owner.sqlite'));
@@ -330,17 +332,40 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       .all();
   const jobs = new Map();
   let closing = false;
-  function save(p) {
+  // Outside project snapshots and model inputs. The original file pin survives re-locking.
+  db.exec('CREATE TABLE IF NOT EXISTS opinion_drafts(token TEXT PRIMARY KEY, version INTEGER NOT NULL, text TEXT NOT NULL)');
+  function readDraft(p) {
+    const f=p.focus;
+    if (!p.fullProposal || p.stage!=='final' || p.status!=='waiting' || p.claim ||
+        !f?.pin || !['locked','review','blocked'].includes(f.state)) return;
+    const token=hash(JSON.stringify([p.id,f.key,f.pin,f.round,f.result?.sha256]));
+    const saved=db.prepare('SELECT version,text FROM opinion_drafts WHERE token=?').get(token);
+    return {token,...(saved ?? {version:0,text:''})};
+  }
+  function writeDraft(p,input) {
+    const draft=readDraft(p);
+    check(draft && input.token===draft.token && input.expectedRevision===p.revision,
+      '方案已切换，请先复制意见再刷新',409);
+    check(input.version===draft.version,'另一窗口已修改草稿，请先复制意见再刷新',409);
+    check(typeof input.text==='string' && input.text.length<=5000,'意见最多 5000 字');
+    // The service owns the only writer lease. Even an erased draft keeps a version fence.
+    db.prepare('INSERT OR REPLACE INTO opinion_drafts VALUES(?,?,?)').run(draft.token,draft.version+1,input.text);
+    return {version:draft.version+1};
+  }
+  function save(p, consumedDraft) {
     const old = p.revision;
     p.revision++;
     p.updatedAt = now();
-    persist(p,raw=>check(
+    persist(p,raw=>{
+      if (consumedDraft) db.prepare("UPDATE opinion_drafts SET text='',version=version+1 WHERE token=?").run(consumedDraft);
+      check(
       db
         .prepare('UPDATE projects SET revision=?,state=? WHERE id=? AND revision=?')
         .run(p.revision, raw, p.id, old).changes === 1,
       '项目已更新，请刷新后再试',
       409,
-    ));
+      );
+    });
   }
   function disk(p, key) {
     return join(root, p.id, 'files', key);
@@ -1256,6 +1281,7 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       return { name, bytes };
     });
   }
+  const drafts=proposalDrafts(db,{check,parseAttachments,now,safeId});
   function create(input) {
     const id = input.id,
       brief = input.brief?.trim(),
@@ -1295,6 +1321,7 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       check(existing.inputHash === inputHash, '此项目编号已用于不同任务', 409);
       return existing;
     }
+    drafts.checkCreate(id,input.draftVersion);
     const files = parseAttachments(attachments);
     const p = {
       id,
@@ -1321,7 +1348,10 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
     mkdirSync(join(root, id, 'files'), { recursive: true, mode: 0o700 });
     p.attachments = files.map((f) => storeFile(p, f.name, f.bytes, 'attachment'));
     note(p, '已收到需求，开始简报阶段');
-    persist(p,raw=>db.prepare('INSERT INTO projects VALUES(?,?,?)').run(id,p.revision,raw));
+    persist(p,raw=>{
+      db.prepare('INSERT INTO projects VALUES(?,?,?)').run(id,p.revision,raw);
+      drafts.remove(id);
+    });
     schedule(id);
     return p;
   }
@@ -1379,6 +1409,9 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
         return p;
       }
     }
+    const submitted=['revise_route','accept_route'].includes(kind) ? readDraft(p) : undefined;
+    if (submitted?.text.trim()) check(kind==='revise_route' && text===submitted.text.trim(),
+      '草稿已变更，请先复制意见再刷新',409);
     const scoped=['lock_route','unlock_route','revise_route','accept_route'].includes(kind);
     if (scoped || (p.focus && kind!=='pause') || kind==='restore_version' || (['message','retry'].includes(kind) && input.expectedRevision!==undefined) || kind==='confirm_brief' || kind === 'research_digest' || kind === 'choice' || kind === 'adopt' || kind === 'render_manuscript' || kind === 'research_again' || kind === 'research_continue' || kind==='accept_final' || (kind==='deck_style' && input.expectedRevision!==undefined))
       check(input.expectedRevision === p.revision, '项目版本已更新，请查看最新结果再决定', 409);
@@ -1675,7 +1708,7 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       note(p,'已保存前版，按意见修改'+labels[stages.indexOf(target)]);
     } else check(false, '未知操作');
     if (opId) p.commands[opId] = commandHash;
-    save(p);
+    save(p,submitted?.token);
     if (kind==='pause') jobs.get(p.id)?.abort();
     if (p.status === 'running') schedule(p.id);
     return p;
@@ -1700,6 +1733,11 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       if (req.method === 'POST')
         check(req.headers.origin === 'http://' + host, '请求必须来自当前工作台', 403);
       const parts = new URL(req.url, 'http://' + host).pathname.split('/').filter(Boolean);
+      if(parts[0]==='api' && parts[1]==='proposal-drafts'){
+        if(req.method==='GET' && parts.length<=3)return send(200,drafts.read(parts[2]));
+        if(req.method==='POST' && parts.length===3)return send(200,drafts.write(parts[2],await body(req)));
+        check(false,'接口不存在',404);
+      }
       if (parts[0] === 'api' && parts[1] === 'brainstorm') {
         await brainstorm.handle({req,res,parts,send});
         return;
@@ -1724,6 +1762,10 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
         send(200, { project: view(p) });
         return;
       }
+      if (parts.length===4 && parts[3]==='opinion-draft' && req.method==='POST') {
+        send(200,writeDraft(p,input));
+        return;
+      }
       if (parts.length === 4 && parts[3] === 'action' && req.method === 'POST') {
         send(200, { project: view(action(p, input)) });
         return;
@@ -1734,13 +1776,16 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
         );
         check(a, '文件不存在', 404);
         if(p.creativeTeam)check(a.storedHash && fileDigest(p,a)===a.storedHash,'文件已变化，请核对原件',409);
+        // Content-Disposition wins over the anchor's suggested filename in desktop downloads.
+        const history=new URL(req.url,'http://'+host).searchParams.get('history')==='1';
+        const downloadName=a.kind==='pptx' ? proposalDownloadName(view(p),a,history || !p.artifacts.includes(a)) : a.name;
         const type = mime[extname(a.name).toLowerCase()] ?? 'application/octet-stream';
         res.writeHead(200, {
           'Content-Type': type,
           'Content-Disposition':
             (a.kind === 'image' ? 'inline' : 'attachment') +
             "; filename*=UTF-8''" +
-            encodeURIComponent(a.name),
+            encodeURIComponent(downloadName),
           'X-Content-Type-Options': 'nosniff',
           'Content-Security-Policy': "default-src 'none'; sandbox",
           'Cache-Control': 'no-store',
