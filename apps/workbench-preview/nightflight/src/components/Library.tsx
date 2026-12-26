@@ -1,5 +1,6 @@
+import {proposalDownload} from './proposalDownload';
 import { useEffect, useRef, useState } from 'react';
-import { api, encodeFile, endpoint, safeURL, projectStatus, type Asset, type Project, type Summary } from '../live';
+import { api, encodeFile, endpoint, safeURL, projectStatus, type Asset, type Artifact, type Project, type Summary } from '../live';
 import { Icon } from './Icon';
 import {proposalFiles} from './proposalVersion';
 import './ProposalVersion.css';
@@ -77,19 +78,21 @@ export function Library({initialId, projects, close, open, pick, create, restore
     try {const response=await fetch(url); if(!response.ok) throw Error('读取文件失败'); pick(new File([await response.blob()],f.name))}
     catch(e){setError(String(e))} finally {setBusy(false)}
   }
-  function fileRow(f:Asset,deck?:ReturnType<typeof proposalFiles>[number]) {
-    const url=deck ? deck.url : f.url?.trim() && safeURL(f.url);
+  function fileRow(f:Asset|Artifact,deck?:ReturnType<typeof proposalFiles>[number],historical=false) {
+    const download=p && (deck || historical) && 'kind' in f && f.kind==='pptx' ? proposalDownload(p,f,historical) : undefined;
+    const name=download?.name ?? f.name;
+    const url=deck ? deck.url : download?.href ?? (f.url?.trim() && safeURL(f.url));
     return <li key={f.url} className={deck?.current?'pv-current':undefined}><Icon name="doc" size={20} className="doc-ico"/>
-      <div className="lib-file-text"><strong>{f.name}</strong>
+      <div className="lib-file-text"><strong>{name}</strong>
         {deck?.label ? <p className={deck.warning?'pv-warning':undefined}>{deck.label}</p> : <span>{f.name.split('.').pop()?.toUpperCase()}</span>}
       </div>
       <div className="lib-file-act">{url ? <>
-        <a className="link-btn" href={url} download={f.name} aria-label={deck?.label ? '下载 '+deck.label+' '+f.name : undefined}>下载</a>
+        <a className="link-btn" href={url} download={name} aria-label={download ? '下载 '+(deck?.label ? deck.label+' ' : '')+name : undefined}>下载</a>
         {pick && <button className="btn btn-sm" disabled={busy} onClick={()=>attach(f)}>加入参考资料</button>}
       </> : <small>暂不可用</small>}</div></li>
   }
-  function fileRows(files:Asset[]) {
-    return <ul className="lib-files">{files.map(f=>fileRow(f))}</ul>
+  function fileRows(files:Asset[],historical=false) {
+    return <ul className="lib-files">{files.map(f=>fileRow(f,undefined,historical))}</ul>
   }
   const decks=p ? proposalFiles(p) : [];
   const files=p ? [...(p.attachments || []),...p.artifacts.filter(a=>a.kind!=='pptx')] : [];
@@ -160,7 +163,7 @@ export function Library({initialId, projects, close, open, pick, create, restore
                 <button className="link-btn" disabled={busy} onClick={()=>confirm('')}>取消</button>
                 {error && <p role="alert">{error}</p>}
               </div>}
-              {!!v.artifacts.length && <details><summary>查看文件 · {v.artifacts.length}</summary>{fileRows(v.artifacts)}</details>}
+              {!!v.artifacts.length && <details><summary>查看文件 · {v.artifacts.length}</summary>{fileRows(v.artifacts,true)}</details>}
             </div>).reverse()}
             </section>
           </details>}

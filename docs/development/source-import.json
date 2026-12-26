@@ -2251,8 +2251,8 @@
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/App.tsx": {
-      "sha256": "6c08df8e2754dbad0e09171a3d69d290b924eb6f193821ebbd6613a6241f7336",
-      "reason": "保留当前需求的交付选择与脑暴转入草稿。"
+      "sha256": "588ee144467dbc05e8b7f0c906071f02387bd89e71347f7740ce2b301f0d876f",
+      "reason": "本机草稿与恢复、脑暴作品勾选或提案文件下载标识。"
     },
     "apps/workbench-preview/nightflight/src/components/Attachments.tsx": {
       "sha256": "1bd9cd31bbfe89a109a4c992a2d3c62167d15fd6b58b450b890861f148cfc45f",
@@ -2267,28 +2267,28 @@
       "reason": "有研究章节但摘要仍待编辑时，保留从同版研究底稿重试的入口。"
     },
     "apps/workbench-preview/nightflight/src/components/Home.tsx": {
-      "sha256": "bfab58d0203e06139139ce4965263292de426e1b52c35344e8fcda9440a9a3f9",
-      "reason": "区分全自动文字 KV 一主两备和常规项目的引导。本机首页提供新建、继续、资料库和可展开的使用手册。"
+      "sha256": "ad9a52ff65f0f813ace35c767671868dc9d57b722edd48c8a5bea3d1296ee024",
+      "reason": "本机草稿与恢复、脑暴作品勾选或提案文件下载标识。"
     },
     "apps/workbench-preview/nightflight/src/components/Library.tsx": {
-      "sha256": "94d08c41469e8b2c9a3957c966bdabeae57383ade3a28c937e1d8d2d2c0bef41",
-      "reason": "按文件显示提案状态与意见草稿。"
+      "sha256": "51ad4b3bd0ddb741114c635daf3f93996d254684f8c3ba479b3aa3e8a0085065",
+      "reason": "本机草稿与恢复、脑暴作品勾选或提案文件下载标识。"
     },
     "apps/workbench-preview/nightflight/src/components/LogBar.tsx": {
       "sha256": "70ae094a27417b82a07ad1c7cba253389089e609b506e1700b98342598eea47f",
       "reason": "在完整提案工作区收起模式的附加说明，保留展开记录。"
     },
     "apps/workbench-preview/nightflight/src/components/StartScreen.tsx": {
-      "sha256": "3dcec44e0b66dd698dd6ce0d9054a417ef85cbc26394cbb0f75e3f733b4b7716",
-      "reason": "输入时显示交付范围，可将文字附件转为正文。"
+      "sha256": "277222ec759930df52cca9d390379860d469538ba015f9d401cef86a84b32ded",
+      "reason": "本机草稿与恢复、脑暴作品勾选或提案文件下载标识。"
     },
     "apps/workbench-preview/nightflight/src/components/TopBar.tsx": {
       "sha256": "e7b12f77219ee61121019235a489f7d877c6dce9824534202446db558417004b",
       "reason": "支持创意团队提案、Agent 视图和紧凑的完整提案导航。"
     },
     "apps/workbench-preview/nightflight/src/components/Workspace.tsx": {
-      "sha256": "aaf7dd4e2506463a7eb972ab84109c9415b71a3c56603b647794b6cbbe0d7a21",
-      "reason": "区分制作样张、选样排版和原有排版状态。"
+      "sha256": "4a49466359c1889533cb38def1c46d238f1d0296c353c99db3b1d3aa701d9dda",
+      "reason": "本机草稿与恢复、脑暴作品勾选或提案文件下载标识。"
     },
     "apps/workbench-preview/nightflight/src/data/project.ts": {
       "sha256": "60228d35b264dc7931e60a0e00b060574f09c5ad40340ab4956e8a6763d65d8f",

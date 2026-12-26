@@ -4,6 +4,9 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import type {Artifact,Project,TeamRoute} from '../nightflight/src/live';
 import {proposalFiles,proposalVersion} from '../nightflight/src/components/proposalVersion';
 import {PlansGallery} from '../nightflight/src/components/ProposalDesk';
+import {SelectedBook} from '../nightflight/src/components/SelectedBook';
+import {MediaStageOutput} from '../nightflight/src/components/MediaStageOutput';
+import {proposalDownload} from '../nightflight/src/components/proposalDownload';
 import {TeamProposal} from '../nightflight/src/components/TeamProposal';
 
 const book=(key:TeamRoute['key'],pptx=key+'.pptx'):TeamRoute=>({
@@ -37,7 +40,8 @@ describe('三案选择与交付身份',()=>{
     expect(gallery).toContain('备选二，复验通过 · 未定稿');
     const c=preview(p,routes[2]);
     expect(c).toContain('复验通过 · 未定稿');
-    expect(c).toContain('下载 C 版 PPTX');
+    expect(c).toContain('download="【内审稿】C.pptx"');
+    expect(c).toContain('下载 C 版内审稿 PPTX');
     expect(c).not.toContain('待核稿');
     expect(proposalFiles(p).map(x=>x.label)).toEqual(['A 案 · 创意主推 · 1 页必改','B 案 · 备选一 · 上游待核','C 案 · 备选二 · 复验通过 · 未定稿']);
   });
@@ -85,7 +89,14 @@ describe('三案选择与交付身份',()=>{
     expect(files[1].label).toBe('A 案 · 原稿 · 1 页必改');
     expect(files[4].label).toBe('旧修订稿');
     expect(files.slice(1).some(x=>x.label.includes('已定稿'))).toBe(false);
-    expect(preview(p,revised)).toContain('download="rev-2.pptx"');
+    expect(preview(p,revised)).toContain('download="【定稿】rev-2.pptx"');
+    expect(preview(p,routes[0])).toContain('download="【内审稿】A.pptx"');
+    expect(renderToStaticMarkup(createElement(SelectedBook,{p,busy:false,act:async()=>true,inspect:()=>{}})))
+      .toContain('download="【定稿】rev-2.pptx"');
+    expect(proposalDownload(p,files[0].file,true)).toMatchObject({name:'【内审稿】rev-2.pptx',href:'https://example.test/files/rev-2.pptx?history=1'});
+    expect(proposalDownload(p,earlier).name).toBe('【内审稿】rev-1.pptx');
+    p.delivery={state:'unverified',cleared:false,reason:''};
+    expect(preview(p,revised)).toContain('download="【内审稿】rev-2.pptx"');
   });
   it('整组确认有独立的验收记录，不替用户选定单案',()=>{
     const p=project();
@@ -95,6 +106,26 @@ describe('三案选择与交付身份',()=>{
     p.status='done';
     p.delivery={state:'accepted',cleared:true,reason:''};
     expect(proposalFiles(p).every(x=>!x.current && x.label.includes('三案已验收'))).toBe(true);
+    expect(p.artifacts.map(a=>proposalDownload(p,a).name)).toEqual(['【定稿】A.pptx','【定稿】B.pptx','【定稿】C.pptx']);
+  });
+  it('普通稿自动复验只作内审，人工验收仅标当前文件，退回版即便同名也仍是内审稿',()=>{
+    const p=project();
+    p.fullProposal=false;
+    p.creativeTeam=undefined;
+    p.status='done';
+    p.artifacts=[deck('【内审稿】提案.pptx')];
+    const output=(id:'layout'|'final')=>renderToStaticMarkup(createElement(MediaStageOutput,{p,id,busy:false,act:async()=>true}));
+    p.delivery={state:'ready',cleared:true,reason:''};
+    p.finalReview={outcome:'ready',protocol:'case-b-1.2.0',auditComplete:true,pptx:p.artifacts[0].name,
+      originalPptx:'原稿.pptx',report:'回执.md',contact:'总览.png',rounds:1,changed:0,reason:''};
+    expect(output('layout')).toContain('download="【内审稿】提案.pptx"');
+    p.delivery.state='accepted';
+    p.finalReview.acceptedAt='2026-12-26';
+    expect(output('final')).toContain('download="【定稿】提案.pptx"');
+    expect(output('layout')).toContain('download="【定稿】提案.pptx"');
+    p.finalReturn={returnStage:'layout',reason:'退回'};
+    p.versions=[{at:'2026-12-25',stage:'final',artifacts:[...p.artifacts]}];
+    expect(output('final')).toContain('?history=1" download="【内审稿】提案.pptx"');
   });
   it('旧项目没有逐案记录时不臆测复验结果，单案文件沿用原名和地址',()=>{
     const p=project();

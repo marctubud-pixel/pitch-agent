@@ -1,3 +1,5 @@
+import {proposalDownloadName} from '../../shared/nightflight-download.mjs';
+import {proposalDrafts} from './proposal-drafts.mjs';
 import {directions as artDirections} from './direction-studies.mjs';
 import {reviewTasks} from './review-tasks.mjs';
 import {revisitRoutes} from './finish-edits.mjs';
@@ -1279,6 +1281,7 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       return { name, bytes };
     });
   }
+  const drafts=proposalDrafts(db,{check,parseAttachments,now,safeId});
   function create(input) {
     const id = input.id,
       brief = input.brief?.trim(),
@@ -1318,6 +1321,7 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       check(existing.inputHash === inputHash, '此项目编号已用于不同任务', 409);
       return existing;
     }
+    drafts.checkCreate(id,input.draftVersion);
     const files = parseAttachments(attachments);
     const p = {
       id,
@@ -1344,7 +1348,10 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
     mkdirSync(join(root, id, 'files'), { recursive: true, mode: 0o700 });
     p.attachments = files.map((f) => storeFile(p, f.name, f.bytes, 'attachment'));
     note(p, '已收到需求，开始简报阶段');
-    persist(p,raw=>db.prepare('INSERT INTO projects VALUES(?,?,?)').run(id,p.revision,raw));
+    persist(p,raw=>{
+      db.prepare('INSERT INTO projects VALUES(?,?,?)').run(id,p.revision,raw);
+      drafts.remove(id);
+    });
     schedule(id);
     return p;
   }
@@ -1726,6 +1733,11 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
       if (req.method === 'POST')
         check(req.headers.origin === 'http://' + host, '请求必须来自当前工作台', 403);
       const parts = new URL(req.url, 'http://' + host).pathname.split('/').filter(Boolean);
+      if(parts[0]==='api' && parts[1]==='proposal-drafts'){
+        if(req.method==='GET' && parts.length<=3)return send(200,drafts.read(parts[2]));
+        if(req.method==='POST' && parts.length===3)return send(200,drafts.write(parts[2],await body(req)));
+        check(false,'接口不存在',404);
+      }
       if (parts[0] === 'api' && parts[1] === 'brainstorm') {
         await brainstorm.handle({req,res,parts,send});
         return;
@@ -1764,13 +1776,16 @@ export function createNightflight({ root, visualLibrary, prepareFullStage, runCr
         );
         check(a, '文件不存在', 404);
         if(p.creativeTeam)check(a.storedHash && fileDigest(p,a)===a.storedHash,'文件已变化，请核对原件',409);
+        // Content-Disposition wins over the anchor's suggested filename in desktop downloads.
+        const history=new URL(req.url,'http://'+host).searchParams.get('history')==='1';
+        const downloadName=a.kind==='pptx' ? proposalDownloadName(view(p),a,history || !p.artifacts.includes(a)) : a.name;
         const type = mime[extname(a.name).toLowerCase()] ?? 'application/octet-stream';
         res.writeHead(200, {
           'Content-Type': type,
           'Content-Disposition':
             (a.kind === 'image' ? 'inline' : 'attachment') +
             "; filename*=UTF-8''" +
-            encodeURIComponent(a.name),
+            encodeURIComponent(downloadName),
           'X-Content-Type-Options': 'nosniff',
           'Content-Security-Policy': "default-src 'none'; sandbox",
           'Cache-Control': 'no-store',

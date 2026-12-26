@@ -38,6 +38,10 @@ async function proposalImage({blob,ext,n}:Source){
 
 // Link only files we created in this draft, never a similarly named upload.
 const directions=new WeakMap<File,string>();
+export const originalDirection=(file:File)=>directions.get(file);
+export function restoreDirection(file:File,original?:string){
+  if(original?.startsWith('「'+file.name+'」脑暴采用方向　'))directions.set(file,original);
+}
 export function withoutProposalImage(brief:string,file:File){
   const original=directions.get(file);
   if(!original)return {brief,warning:''};

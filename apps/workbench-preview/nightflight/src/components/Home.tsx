@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import type { DraftShelf, DraftInfo } from '../useProposalDrafts';
 import { STAGES } from '../data/project';
 import { BotFigure } from './Bot';
 import { Icon } from './Icon';
@@ -51,7 +53,44 @@ const TICKS = [
   { icon: 'library' as const, title: '旧稿和参考随手带上', text: '从比稿资料库里挑过往提案，或在提交需求时附上文件，告诉它要参考什么。' },
 ];
 
-export function Home({ hasProject, onStart, onNew, local, latest, onLibrary }: { latest?: string; onLibrary?: () => void; local?: boolean; hasProject: boolean; onStart: () => void; onNew: () => void }) {
+function ProposalDrafts({shelf}: {shelf: DraftShelf}) {
+  const { rows, waiting, busy, problem, resume, discard, retry } = shelf;
+  const [confirm, setConfirm] = useState<DraftInfo>();
+  if (!rows.length && !waiting.length && !problem) return null;
+  function row(item: DraftInfo, latest = false) {
+    const time = new Date(item.updatedAt).toLocaleString('zh-CN', {month:'numeric', day:'numeric',hour:'2-digit',minute:'2-digit'});
+    const confirming = confirm?.id === item.id && confirm.version === item.version;
+    return <div key={item.id} className="proposal-draft">
+      <button type="button" className="recent-work" disabled={busy || confirming}
+        title={item.title + ' · ' + time} onClick={()=>resume(item.id)}>
+        <span>{latest ? '继续草稿' : time}</span><strong>{item.title}</strong>
+        {!!item.fileCount && <span>{item.fileCount} 个附件</span>}
+        <Icon name="arrow" size={16}/>
+      </button>
+      {confirming ? <div className="draft-confirm">
+        <span>清除这份草稿和附件？</span>
+        <button type="button" onClick={()=>setConfirm(undefined)}>取消</button>
+        <button type="button" disabled={busy} onClick={()=>{setConfirm(undefined); void discard(item);}}>确认清除</button>
+      </div> : <button type="button" disabled={busy} aria-label={'清除草稿 ' + item.title}
+        onClick={()=>setConfirm(item)}>清除</button>}
+    </div>;
+  }
+  return <section className="proposal-drafts" aria-label="本机提案草稿">
+    {problem && <div role="alert">{problem} <button type="button" onClick={retry}>刷新草稿</button></div>}
+    {waiting.map(item=><div className="proposal-draft" key={item.id}>
+      <button type="button" className="recent-work" disabled={busy} onClick={()=>resume(item.id)}>
+        <span>继续草稿</span><strong>{item.title}</strong><span>{item.problem ? '未保存' : '保存中…'}</span>
+      </button>
+    </div>)}
+    {rows.length > 0 && row(rows[0], true)}
+    {rows.length > 1 && <details>
+      <summary>其他草稿（{rows.length - 1}）</summary>
+      {rows.slice(1).map(item=>row(item))}
+    </details>}
+  </section>;
+}
+
+export function Home({ shelf, hasProject, onStart, onNew, local, latest, onLibrary }: { shelf?: DraftShelf; latest?: string; onLibrary?: () => void; local?: boolean; hasProject: boolean; onStart: () => void; onNew: () => void }) {
   if (local) return (
     <main className="home work-home">
       <section className="hero">
@@ -63,6 +102,7 @@ export function Home({ hasProject, onStart, onNew, local, latest, onLibrary }: {
             <button type="button" className="btn btn-hero" onClick={onNew}>新建提案 <Icon name="arrow" size={18} /></button>
             <button type="button" className="hero-link" onClick={onLibrary}>比稿资料库</button>
           </div>
+          {shelf && <ProposalDrafts shelf={shelf} />}
           {hasProject && <button type="button" className="recent-work" onClick={onStart}>
             <span>继续上次</span><strong title={latest}>{latest || '最近的项目'}</strong><Icon name="arrow" size={16} />
           </button>}

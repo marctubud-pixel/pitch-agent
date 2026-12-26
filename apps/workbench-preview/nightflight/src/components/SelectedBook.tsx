@@ -1,3 +1,4 @@
+import {proposalDownload} from './proposalDownload';
 import {useMemo} from 'react';
 import {safeURL, type Project, type TeamRoute} from '../live';
 import {useOpinionDraft} from './useOpinionDraft';
@@ -82,7 +83,7 @@ function SelectedVersion({p,act,busy,inspect}:SelectedProps){
   const current=result?.book??source;
   const version=current && proposalVersion(p,current);
   const deck=p.artifacts.find(a=>a.kind==='pptx' && a.name===current?.pptx);
-  const url=safeURL(deck?.url??'');
+  const download=deck && proposalDownload(p,deck);
   const link=(name?:string)=>safeURL(p.artifacts.find(a=>a.name===name)?.url??'');
   const report=p.artifacts.find(a=>a.name===result?.receipt);
   const reviews=useMemo(()=>readReports(report?.text),[report?.text]);
@@ -159,7 +160,7 @@ function SelectedVersion({p,act,busy,inspect}:SelectedProps){
           </div>
         </details>}
         {!active&&!stale&&<div className="pd-actions">
-          {url && <a className="link-btn" href={url} download={current?.pptx}>下载{version?.status==='已定稿'?'定稿':'当前稿'} PPTX ↓</a>}
+          {download?.href && <a className="link-btn" href={download.href} download={download.name}>下载{download.label} PPTX ↓</a>}
           {state==='review'&&p.delivery?.state==='review'&&result&&
             <button type="button" className="btn btn-dark" disabled={blocked||!!draft.trim()} onClick={()=>act('accept_route','',[],{route:key,receipt:result.sha256})}>确认 {key} 案定稿</button>}
         </div>}

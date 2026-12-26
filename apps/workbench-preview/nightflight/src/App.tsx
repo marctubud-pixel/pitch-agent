@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useProposalDrafts } from './useProposalDrafts';
 import { LogBar } from './components/LogBar';
 import { TopBar } from './components/TopBar';
 import { Home } from './components/Home';
@@ -48,12 +49,9 @@ export function App() {
     [err, error] = useState(''),
     [connection, setConnection] = useState(''),
     [busy, setBusy] = useState(false);
-  const [brief, setBrief] = useState(''),
-    [files, setFiles] = useState<File[]>([]),
-    [outline, setOutline] = useState<OutlineSelection>(defaultOutline),
-    [sprint, setSprint] = useState(false),
-    [draft, setDraft] = useState(() => crypto.randomUUID()),
-    lock = useRef(false);
+  const drafts = useProposalDrafts(localWorkbench, route, busy);
+  const {brief, files, outline, sprint, queue} = drafts.doc;
+  const lock = useRef(false);
   const brainstormOrigin = useRef<{route:string; text:string; files:File[]; target?:'kv'|'packaging'}>({
     route:'/', text:'', files:[],
   });
@@ -169,20 +167,8 @@ export function App() {
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [library, detail, log]);
-  function newProject(text = '', attachments: File[] = [], options = defaultOutline) {
-    setBrief(text);
-    setFiles(attachments);
-    setOutline(options);
-    setSprint(false);
-    setDraft(crypto.randomUUID());
-    navigate('/new');
-  }
+  const newProject = drafts.start;
   function brainstorm(text = '', attachments: File[] = [], options?: OutlineSelection) {
-    if (start && options) {
-      setBrief(text);
-      setFiles(attachments);
-      setOutline(options);
-    }
     brainstormOrigin.current = {route:route || '/', text:text === '请根据随附的 Brief 制作提案。' ? '' : text, files:attachments, target:options?.kind || undefined};
     navigate('/brainstorm');
   }
@@ -212,9 +198,11 @@ export function App() {
     setBusy(true);
     error('');
     try {
+      const draftVersion = await drafts.flush();
       const attachments = await Promise.all(files.map(encodeFile));
       const d = await api<{ project: Project }>('/api/projects', {
-        id: draft,
+        id: queue.id,
+        draftVersion,
         brief: brief.trim() || '请根据随附的 Brief 制作提案。',
         mode: m,
         ...(m === 'auto' && fullProposal ? { fullProposal: true, proposalKind: 'kv', ...(kvSprint ? { kvSprint:true } : {}) } : outline.kind ? { proposalKind: outline.kind } : {}),
@@ -222,6 +210,7 @@ export function App() {
           ? { outlineOptions: { include: outline.include, singleTouchpoint: outline.singleTouchpoint } } : {}),
         attachments,
       });
+      drafts.created();
       navigate('/p/' + d.project.id);
     } catch (e) {
       error(String(e));
@@ -274,6 +263,9 @@ export function App() {
   const streams = workspace ? buildExecutionStreams(p) : { primary: [], all: [] };
   const botStatus = workspace ? (p.creativeTeam ? teamStatus(p) : deriveBotStatus(p, streams.primary)) : undefined;
   const chatMessages = workspace && (!p.creativeTeam || p.fullProposal) ? deriveChatMessages(p) : [];
+  if (drafts.opening && (route === '/new' || route === '/mode')) {
+    return <p className="pending" role="status">正在读取草稿…</p>;
+  }
   if (localWorkbench && routePath === '/brainstorm') {
     const source = brainstormOrigin.current;
     return <Suspense fallback={<p className="pending">正在打开创意脑暴…</p>}>
@@ -358,6 +350,7 @@ export function App() {
       {routePath !== '/library' && !id && !start && !mode && !new URLSearchParams(location.search).has('personal') && (
         <Home
           local={localWorkbench}
+          shelf={drafts.shelf}
           hasProject={projects.length > 0}
           latest={projects[0]?.title}
           onLibrary={() => navigate('/library')}
@@ -367,7 +360,9 @@ export function App() {
       )}
       {start && (
         <StartScreen
-          key={draft}
+          key={queue.id}
+          status={drafts.status}
+          onEdit={(brief, files, outline) => drafts.edit({...drafts.doc, brief, files, outline})}
           local={localWorkbench}
           initialBrief={brief}
           initialFiles={files}
@@ -375,10 +370,7 @@ export function App() {
           onBrainstorm={localWorkbench ? brainstorm : undefined}
           projects={projects}
           onSubmit={(b, f, options) => {
-            if (deliveryLimit(b, f, options)) setSprint(false);
-            setOutline(options);
-            setBrief(b);
-            setFiles(f);
+            if (sprint && deliveryLimit(b, f, options)) drafts.edit({...drafts.doc, sprint:false});
             navigate('/mode');
           }}
         />
@@ -387,7 +379,8 @@ export function App() {
         <ModeScreen
           brief={brief}
           sprint={sprint}
-          onSprintChange={setSprint}
+          status={drafts.status}
+          onSprintChange={value => drafts.edit({...drafts.doc, sprint:value})}
           attachments={files}
           outline={outline}
           local={localWorkbench}

@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import type { DraftStatus } from '../useProposalDrafts';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { Mode } from '../types';
 import { ACCEPT, fileIssue, type Summary } from '../live';
 import { AttachButton } from './Attachments';
@@ -51,6 +52,18 @@ export function deliveryLimit(brief: string, files: File[], outline: OutlineSele
   return '';
 }
 
+function DraftFeedback({status}: {status: DraftStatus}) {
+  if (!status) return null;
+  if (status.problem) return <div className="draft-problem" role="alert">
+    草稿未保存。{status.problem}{' '}
+    <button type="button" className="link-btn" onClick={status.retry}>重试保存</button>{' '}
+    <button type="button" className="link-btn" onClick={status.copy}>另存为新草稿</button>
+  </div>;
+  return <span className="draft-status" role="status">
+    {status.saving ? '正在保存草稿…' : status.saved ? '草稿已保存到本机' : ''}
+  </span>;
+}
+
 /** A. 起始页：一个大输入框 + 上传 Brief */
 export function StartScreen({
   local,
@@ -59,6 +72,8 @@ export function StartScreen({
   initialOutline,
   projects,
   onSubmit,
+  onEdit,
+  status,
   onBrainstorm,
 }: {
   local: boolean;
@@ -67,11 +82,18 @@ export function StartScreen({
   initialOutline: OutlineSelection;
   projects: Summary[];
   onBrainstorm?: (brief: string, files: File[], outline: OutlineSelection) => void;
+  status?: DraftStatus;
+  onEdit?: (brief:string, files:File[], outline:OutlineSelection)=>void;
   onSubmit: (brief: string, files: File[], outline: OutlineSelection) => void;
 }) {
   const [brief, setBrief] = useState(initialBrief);
   const [files, setFiles] = useState<File[]>(initialFiles);
   const [outline, setOutline] = useState(initialOutline);
+  useLayoutEffect(() => {
+    if (brief !== initialBrief || files !== initialFiles || outline !== initialOutline) {
+      onEdit?.(brief, files, outline);
+    }
+  }, [brief, files, outline, initialBrief, initialFiles, initialOutline, onEdit]);
   const [error, setError] = useState('');
   const [readingIndex, setReadingIndex] = useState<number>();
   const reading = readingIndex !== undefined;
@@ -114,7 +136,10 @@ export function StartScreen({
   return (
     <main className="entry">
       <div className="entry-box">
-        <h1 className="entry-title">这次要提什么案？</h1>
+        <div className="draft-heading">
+          <h1 className="entry-title">这次要提什么案？</h1>
+          <DraftFeedback status={status} />
+        </div>
         <label className="sr-only" htmlFor="brief-input">
           项目需求
         </label>
@@ -224,9 +249,10 @@ export function StartScreen({
 }
 
 /** B. Only the decision owner changes. Delivery options belong with the brief. */
-export function ModeScreen({brief, attachments, busy, outline, local, sprint, onSprintChange, onBack, onStart, onBrainstorm}: {
+export function ModeScreen({brief, attachments, busy, status, outline, local, sprint, onSprintChange, onBack, onStart, onBrainstorm}: {
   brief: string;
   sprint: boolean;
+  status?: DraftStatus;
   onSprintChange: (sprint: boolean) => void;
   attachments: File[];
   busy: boolean;
@@ -240,7 +266,10 @@ export function ModeScreen({brief, attachments, busy, outline, local, sprint, on
   const full = local && !limited;
   if (local) return <main className="entry">
     <div className="mode-box work-modes">
-      <button type="button" className="back-link" disabled={busy} onClick={onBack}>← 修改需求</button>
+      <div className="draft-heading">
+        <button type="button" className="back-link" disabled={busy} onClick={onBack}>← 修改需求</button>
+        <DraftFeedback status={status} />
+      </div>
       <h1 className="entry-title">想怎么合作？</h1>
       <div className="work-choices">
         <section>

@@ -488,7 +488,7 @@ export default function Brainstorm({onBack,onAdopt,initialBrief,initialFiles,ini
           {!!selected.length&&<><button disabled={busy} onClick={()=>select([])}>清空</button>
             <button disabled={busy} onClick={()=>favorite(selected,true)}>收藏勾选作品</button></>}</div>
           <div className="bs-row">
-            {!selected.length?<small>勾选作品可转入新提案、延伸或打包</small>:<>
+            {!selected.length?<small>♡ 收藏备用，勾选 1–{proposalLimit} 张转入新提案</small>:<>
               {overLimit&&<span className="bs-warning" role="status">转入提案最多 {proposalLimit} 张，请减少勾选。</span>}
               <button className="btn" disabled={busy||overLimit} onClick={()=>adopt(selected)}>转入新提案 · {selected.length} 张</button>
             </>}

@@ -345,13 +345,14 @@ async function legacyService(t, state, runner) {
   const read=async()=>(await localRequest(service,path)).data.project;
   return {root,database,read,draft:data=>localRequest(service,path+'/opinion-draft',data),action:data=>localRequest(service,path+'/action',data),
     reopen() {service.close();service=createNightflight(options);},
-    async download(url) {
+    async download(url,withName=false) {
       const chunks=[];
       const req=Object.assign(Readable.from([]),{method:'GET',url,headers:{host:'localhost'},socket:{remoteAddress:'127.0.0.1'}});
       const res=Object.assign(new Writable({write(data,encoding,done){chunks.push(data);done();}}),
-        {writeHead(status){this.status=status;this.headersSent=true;}});
+        {writeHead(status,headers){this.status=status;this.headers=headers;this.headersSent=true;}});
       await service.handle(req,res);
       assert.equal(res.status,200);
+      if(withName)return decodeURIComponent(res.headers['Content-Disposition'].split("''")[1]);
       return Buffer.concat(chunks).toString();
     },
     async settled() {
@@ -1226,4 +1227,57 @@ test('unsubmitted opinions survive service restart without changing a project or
   assert.equal((await app.draft({...next,text:''})).status,200);
   assert.equal((await app.read()).opinionDraft.text,'');
   assert.equal((await app.draft(write)).status,409);
+});
+
+test('proposal drafts survive restart, isolate inputs and are consumed only by successful creation',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'nightflight-brief-draft-'));
+  let srv=createNightflight({root});
+  t.after(async()=>{srv.close();await rm(root,{force:true,recursive:true});});
+  const url='/api/proposal-drafts';
+  const call=(suffix,input,origin)=>localRequest(srv,url+suffix,input,origin);
+  const outline={kind:'kv',include:['motion'],singleTouchpoint:false};
+  const attachments=[{name:'脑暴-01.png',data:'YQ==',direction:'说明'}];
+  const original={brief:'新简报',sprint:false,outline,attachments,version:0};
+  assert.equal((await call('/abc',original,'http://elsewhere')).status,403);
+  assert.equal((await call('/abc',original)).data.version,1);
+  assert.equal((await call('/def',{...original,brief:'其他需求',attachments:[]})).status,200);
+  assert.equal((await call('/abc',{...original,attachments:undefined,brief:'第二稿',version:1})).data.version,2);
+  srv.close();srv=createNightflight({root});
+  const saved=(await call('/abc')).data.draft;
+  assert.deepEqual(saved,{...original,id:'abc',version:2,brief:'第二稿'});
+  assert.equal((await call('')).data.drafts.length,2);
+  assert.equal((await localRequest(srv,'/api/projects')).data.projects.length,0);
+  assert.equal((await call('/abc',{...original,version:2,attachments:[{name:'../bad.exe',data:'YQ=='}]})).status,400);
+  assert.equal((await call('/abc',{version:1,discard:true})).status,409);
+  const create=(more={})=>localRequest(srv,'/api/projects',{id:'abc',draftVersion:2,brief:'第二稿',mode:'collab',attachments,...more});
+  assert.equal((await create({draftVersion:1})).status,409);
+  assert.equal((await create({mode:'unknown'})).status,400);
+  assert.deepEqual((await call('/abc')).data.draft,saved);
+  assert.equal((await create()).status,201);
+  assert.equal((await call('/abc')).status,404);
+  assert.equal((await call('/abc',original)).status,409);
+  assert.equal((await call('/def',{version:1,discard:true})).status,200);
+  assert.equal((await call('')).data.drafts.length,0);
+  assert.equal((await call('/def',{...original,version:1})).status,409);
+});
+
+test('actual PPTX download header marks only current accepted bytes as final',async t=>{
+  const {finalProtocol}=await import('./final-review.mjs');
+  const data='offline fixture',sha256=createHash('sha256').update(data).digest('hex');
+  const artifacts=['样例.pptx','渲染.png','终审.json','对照.png'].map((name,i)=>({
+    name,kind:i===0?'pptx':i===2?'text':'image',stage:i<2?'layout':'final',
+    storageKey:'file-'+i,storedHash:sha256,url:'/api/projects/example/files/file-'+i,...(i===1?{renderPage:1}:{})
+  }));
+  const app=await legacyService(t,{stage:'final',status:'done',artifacts,finalReview:{
+    protocol:finalProtocol,outcome:'ready',pptx:artifacts[0].name,report:artifacts[2].name,contact:artifacts[3].name,
+    pages:[1],auditComplete:true,acceptedAt:new Date().toISOString(),sha256}});
+  const file=i=>join(app.root,'example','files','file-'+i);
+  for(let i=0;i<4;i++)await writeFile(file(i),data);
+  const url=artifacts[0].url;
+  assert.equal((await app.read()).delivery.state,'accepted');
+  assert.equal(await app.download(url,true),'【定稿】样例.pptx');
+  assert.equal(await app.download(url+'?history=1',true),'【内审稿】样例.pptx');
+  await writeFile(file(2),'changed');
+  assert.equal(await app.download(url,true),'【内审稿】样例.pptx');
+  assert.equal(await app.download(url),data);
 });

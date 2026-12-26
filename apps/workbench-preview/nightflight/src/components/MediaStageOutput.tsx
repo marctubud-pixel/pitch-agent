@@ -1,3 +1,4 @@
+import {proposalDownload} from './proposalDownload';
 import { VisualReview, type CandidateReview } from '../../../src/proposal/qingyu-visual/VisualReview';
 import { useState } from 'react';
 import { DirectionStudio } from './DirectionStudio';
@@ -310,17 +311,7 @@ export function MediaStageOutput({
                   验收这版
                 </button>
               )}
-              {pptx.map((file) => (
-                <a
-                  key={file.url}
-                  data-artifact={file.name}
-                  className={canAcceptFinal ? 'btn' : 'btn btn-dark'}
-                  href={safeURL(file.url)}
-                  download={file.name}
-                >
-                  {pptx.length === 1 ? (priorFinal ? '下载退回版 PPTX' : p.delivery && !p.delivery.cleared ? '下载待核稿 PPTX' : '下载可编辑 PPTX') : '下载 ' + file.name}
-                </a>
-              ))}
+              <ProposalLinks p={p} files={pptx} returned={!!priorFinal} secondary={canAcceptFinal} />
               {htmlDeck && (
                 <a className="btn" data-artifact={htmlDeck.name} href={safeURL(htmlDeck.url)} download={htmlDeck.name}>
                   下载 HTML 演示
@@ -360,15 +351,21 @@ export function MediaStageOutput({
   );
 }
 
-function DeckDownloads({ p, files, htmlFile, returned = false }: { p:Project; files: Artifact[]; htmlFile?: Artifact; returned?: boolean }) {
+function ProposalLinks({p,files,returned,secondary}: {p:Project;files:Artifact[];returned?:boolean;secondary?:boolean}) {
+  return files.map(file => {
+    const download=proposalDownload(p,file,returned);
+    return download.href && <a key={file.url} data-artifact={file.name} className={secondary?'btn':'btn btn-dark'}
+      href={download.href} download={download.name}>
+      {files.length===1 ? '下载'+(returned?'退回版 · ':'')+download.label+' PPTX' : '下载 '+download.name}
+    </a>;
+  });
+}
+
+function DeckDownloads({ p, files, htmlFile }: { p:Project; files: Artifact[]; htmlFile?: Artifact }) {
   if (!files.length && !htmlFile) return null;
   return (
     <div className="deliver">
-      {files.map((file) => (
-        <a key={file.url} data-artifact={file.name} className="btn btn-dark" href={safeURL(file.url)} download={file.name}>
-          {files.length === 1 ? returned ? '下载退回版 PPTX' : p.delivery && !p.delivery.cleared ? '下载待核稿 PPTX' : '下载可编辑 PPTX' : '下载 ' + file.name}
-        </a>
-      ))}
+      <ProposalLinks p={p} files={files} />
       {htmlFile && (
         <a className="btn" data-artifact={htmlFile.name} href={safeURL(htmlFile.url)} download={htmlFile.name}>
           下载 HTML 演示

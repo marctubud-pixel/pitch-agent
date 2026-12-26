@@ -1,3 +1,4 @@
+import {proposalDownload} from './proposalDownload';
 import { useEffect, useRef } from 'react';
 import { safeURL, type Project, type TeamRoute } from '../live';
 import {proposalVersion} from './proposalVersion';
@@ -39,7 +40,7 @@ export function TeamProposal({p,routes,active,choose,page,turn,review,lock,busy}
     return f && safeURL(f.url);
   };
   const file = p.artifacts.find(a => a.kind === 'pptx' && a.name === active.pptx);
-  const download = file && file.url?.trim() && p.delivery?.state !== 'stale' && safeURL(file.url);
+  const download = file && p.delivery?.state !== 'stale' ? proposalDownload(p,file) : undefined;
   const version = p.fullProposal ? proposalVersion(p,active) : undefined;
   const backup = version && p.focus && !version.current && p.delivery?.state!=='stale';
   const prev = () => turn(Math.max(0,index-1));
@@ -72,7 +73,7 @@ export function TeamProposal({p,routes,active,choose,page,turn,review,lock,busy}
       <div className="btn-row">
         {lock && <button type="button" className="btn" onClick={lock} disabled={busy}>选定 {active.key} 案</button>}
         <button type="button" className="btn" onClick={() => show.current?.showModal()}>放映提案　▷</button>
-        {download && <a className="btn btn-dark" href={download} download={file.name}>下载 {active.key} 版{!version && !p.delivery?.cleared ? '待核稿' : ''} PPTX ↓</a>}
+        {download?.href && <a className="btn btn-dark" href={download.href} download={download.name}>下载 {active.key} 版{download.label} PPTX ↓</a>}
       </div>
     </div>
     <div className="ct-deck">

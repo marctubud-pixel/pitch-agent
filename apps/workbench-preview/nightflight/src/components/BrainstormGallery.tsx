@@ -3,7 +3,7 @@ import { BrainstormDirector, directorStatus } from './BrainstormDirector';
 import BrainstormDelivery from './BrainstormDelivery';
 import type { Entry } from './brainstormArchive';
 import { BrainstormDialog, DownloadText } from './BrainstormDialog';
-import { galleryEntries } from './brainstormProposal';
+import { galleryEntries, proposalLimit } from './brainstormProposal';
 import { maxParents, modes, note, type Session, type Piece, type Round } from './brainstormTypes';
 
 const states = { running:'生成中', pending:'排队中', stopped:'已停止', failed:'未完成', done:'完成', partial:'部分完成' };
@@ -22,6 +22,11 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
   const special=roundId==='favorites'||roundId==='selected';
   const list=history.filter(h=>roundId==='favorites'?s.favorites.includes(h.piece.id):roundId==='selected'?selected.includes(h.piece.id):round===h.round);
   const done=list.filter(h=>h.piece.status==='done'&&h.piece.url);
+  const offerFavorites=!selected.length&&s.favorites.length>0;
+  const canPickAll=s.favorites.length<=proposalLimit&&s.favorites.every(id=>{
+    const piece=get(id)?.piece;
+    return piece?.status==='done'&&piece.url;
+  });
   const [delivery,deliver]=useState<Entry[]>();
   const batch=special||!selected.length?done:history.filter(v=>selected.includes(v.piece.id)&&v.piece.status==='done'&&v.piece.url);
   const [active]=show;
@@ -39,7 +44,7 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
     const picked=selected.includes(id),saved=s.favorites.includes(id);
     return <div className="bs-row bs-tight bs-picks">
       <label title="勾选后可以转入提案、延伸或打包"><input type="checkbox" checked={picked} aria-label={'勾选 '+label(id)}
-        disabled={!picked&&selected.length>=maxParents} onChange={()=>select(picked?selected.filter(v=>v!==id):[...selected,id])}/></label>
+        disabled={!picked&&selected.length>=maxParents} onChange={()=>select(picked?selected.filter(v=>v!==id):[...selected,id])}/>{picked?'已选':'勾选'}</label>
       <button className="bs-fav" title={saved?'移出候选':'收藏为候选'} disabled={busy} aria-label={'候选收藏 '+label(id)} aria-pressed={saved}
         onClick={()=>favorite([id])}>{saved?'♥':'♡'}</button>
       <button title="加入并排比较" aria-label={'比较 '+label(id)} aria-pressed={pair.includes(id)} onClick={()=>toggle(id)}>对比</button>
@@ -68,6 +73,9 @@ export function BrainstormGallery({ session:s, selected, select, busy, error, re
       <div className="bs-tablist">{[['latest','本轮'],['selected','已勾选 '+selected.length],['favorites','候选收藏 '+s.favorites.length]].map(([key,t])=>
         <button key={key} aria-pressed={roundId===key} onClick={()=>{reveal('');view(key)}}>{t}</button>)}</div>
       <div className="bs-row bs-tight">
+        {offerFavorites&&(canPickAll?
+          <button className="bs-outline" disabled={busy} onClick={()=>select([...s.favorites])}>勾选全部收藏 · {s.favorites.length} 张</button>:
+          roundId!=='favorites'&&<button className="bs-outline" onClick={()=>{reveal('');view('favorites')}}>从收藏中勾选</button>)}
         {!!pair.length&&<><button className="bs-outline" onClick={()=>pair.length===2?display(pair):compare([])}>
           {pair.length===2?'并排查看 ':'待对比 '}{pair.map(label).join(' / ')}</button><button onClick={()=>compare([])}>清除对比</button></>}
         <button onClick={()=>blind(!pure)}>{pure?'看创意':'只看图'}</button>
