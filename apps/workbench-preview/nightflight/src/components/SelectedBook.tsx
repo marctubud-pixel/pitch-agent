@@ -1,5 +1,7 @@
-import {useMemo,useState} from 'react';
+import {useMemo} from 'react';
 import {safeURL, type Project, type TeamRoute} from '../live';
+import {useOpinionDraft} from './useOpinionDraft';
+import {proposalVersion} from './proposalVersion';
 import type {Act} from './ChatPanel';
 
 const stage={locked:'已选定', pending:'修改与验收中', blocked:'待处理', review:'待你确认', accepted:'已定稿'};
@@ -67,12 +69,20 @@ export function FinishSummary({text,book,inspect}:{text?:string;book:TeamRoute;i
     </div>)}
   </details>;
 }
-export function SelectedBook({p,act,busy,inspect}:{p:Project;act:Act;busy:boolean;inspect:(page:number)=>void}){
-  const [draft,write]=useState('');
+type SelectedProps={p:Project;act:Act;busy:boolean;inspect:(page:number)=>void};
+export function SelectedBook(props:SelectedProps){
+  return <SelectedVersion key={props.p.opinionDraft?.token} {...props}/>;
+}
+function SelectedVersion({p,act,busy,inspect}:SelectedProps){
+  const {draft,write,saving,failure,retry}=useOpinionDraft(p);
+  const blocked=busy||saving||!!failure;
   const focus=p.focus!;
   const {key,state,result}=focus;
   const source=p.creativeTeam?.routes?.find(b=>b.key===key);
   const current=result?.book??source;
+  const version=current && proposalVersion(p,current);
+  const deck=p.artifacts.find(a=>a.kind==='pptx' && a.name===current?.pptx);
+  const url=safeURL(deck?.url??'');
   const link=(name?:string)=>safeURL(p.artifacts.find(a=>a.name===name)?.url??'');
   const report=p.artifacts.find(a=>a.name===result?.receipt);
   const reviews=useMemo(()=>readReports(report?.text),[report?.text]);
@@ -81,13 +91,13 @@ export function SelectedBook({p,act,busy,inspect}:{p:Project;act:Act;busy:boolea
   const initial=p.creativeTeam?.audit?.byRoute?.[key];
   const active=state==='pending',stale=p.delivery?.state==='stale';
   const submit=async()=>{
-    if(draft.trim() && await act('revise_route',draft.trim(),[],{route:key}))write('');
+    if(!blocked && draft.trim())await act('revise_route',draft.trim(),[],{route:key});
   };
   const show=result&&!active;
   return <section className="pd-locked">
     <div className="pd-section-title">
       <h2>{key} 案　{current?.theme}</h2>
-      <button type="button" className="link-btn" disabled={busy||p.status==='running'}
+      <button type="button" className="link-btn" disabled={blocked||p.status==='running'}
         onClick={()=>act('unlock_route','',[],{route:key})}>← 回到三案原稿</button>
     </div>
     <div className="pd-focus-grid">
@@ -96,7 +106,7 @@ export function SelectedBook({p,act,busy,inspect}:{p:Project;act:Act;busy:boolea
         <div className="pd-label"><b>看整本 · {current?.slides?.length} 页</b><span>打开 ↗</span></div>
       </button>
       <div className="pd-focus-form">
-        <p className="mono-label" role="status">{stale?'原件待核对':stage[state]}　·　另两案保留原稿</p>
+        <p className="mono-label" role="status">当前稿 · {version?.status??stage[state]}　·　另两案保留原稿</p>
         {stale && <p role="alert">{p.delivery?.reason}</p>}
         {state==='locked'&&initial&&initial.state!=='ready'&&
           <details className="pd-pending">
@@ -137,19 +147,21 @@ export function SelectedBook({p,act,busy,inspect}:{p:Project;act:Act;busy:boolea
           </details>}
           <a className="link-btn" href={link(result.receipt)} download={result.receipt}>验收记录 ↓</a>
         </div>}
-        {p.status==='waiting'&&!stale&&<details className="pd-write" open={state==='locked'||state==='blocked'}>
+        {p.status==='waiting'&&!stale&&<details className="pd-write" open={state==='locked'||state==='blocked'||!!draft}>
           <summary>{state==='locked'?'给这套提修改意见':'补充意见'}</summary>
           <textarea rows={5} maxLength={5000} value={draft} onChange={e=>write(e.target.value)} disabled={busy}
             placeholder={'一次写完，建议每条一行。\n例如，第 3 页标题改为「……」，正文和照片保留。'}
             aria-label={'给 '+key+' 案的修改意见'} />
           <div className="btn-row">
-            <button type="button" className="btn btn-dark" disabled={busy||!draft.trim()} onClick={submit}>只改 {key} 案并逐条验收</button>
+            <button type="button" className="btn btn-dark" disabled={blocked||!draft.trim()} onClick={submit}>只改 {key} 案并逐条验收</button>
+            {failure ? <span role="alert">未保存 · {failure} <button type="button" className="link-btn" onClick={retry}>重试</button></span>
+              : <small role="status">{saving?'保存中…':draft && p.opinionDraft?'草稿已保存 · 未提交':''}</small>}
           </div>
         </details>}
         {!active&&!stale&&<div className="pd-actions">
-          <a className="link-btn" href={link(current?.pptx)} download={current?.pptx}>下载{state==='accepted'?'定稿':result?'当前稿':'原稿'} PPTX ↓</a>
+          {url && <a className="link-btn" href={url} download={current?.pptx}>下载{version?.status==='已定稿'?'定稿':'当前稿'} PPTX ↓</a>}
           {state==='review'&&p.delivery?.state==='review'&&result&&
-            <button type="button" className="btn btn-dark" disabled={busy||!!draft.trim()} onClick={()=>act('accept_route','',[],{route:key,receipt:result.sha256})}>确认 {key} 案定稿</button>}
+            <button type="button" className="btn btn-dark" disabled={blocked||!!draft.trim()} onClick={()=>act('accept_route','',[],{route:key,receipt:result.sha256})}>确认 {key} 案定稿</button>}
         </div>}
       </div>
     </div>

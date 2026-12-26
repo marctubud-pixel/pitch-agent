@@ -343,7 +343,7 @@ async function legacyService(t, state, runner) {
   t.after(async()=>{service.close();await rm(root,{force:true,recursive:true});});
   const path='/api/projects/example';
   const read=async()=>(await localRequest(service,path)).data.project;
-  return {root,database,read,action:data=>localRequest(service,path+'/action',data),
+  return {root,database,read,draft:data=>localRequest(service,path+'/opinion-draft',data),action:data=>localRequest(service,path+'/action',data),
     reopen() {service.close();service=createNightflight(options);},
     async download(url) {
       const chunks=[];
@@ -1196,4 +1196,34 @@ for (const draft of [true,false]) test('样张与整本分开提交，拒绝过�
   assert.equal(p.artifacts.filter(a=>a.renderPage).length,2);
   assert.equal(p.versions.length,draft?0:1);
   if(!draft)assert.equal(p.versions[0].finalReview.acceptedAt,'before');
+});
+
+test('unsubmitted opinions survive service restart without changing a project or leaking across versions',async t=>{
+  const focus={state:'locked',key:'A',pin:'original',round:0};
+  const app=await legacyService(t,{stage:'final',fullProposal:true,focus});
+  const draft=(await app.read()).opinionDraft;
+  assert.equal(draft.text,'');
+  const write={...draft,expectedRevision:1,text:'  保留主视觉。\n加强洞察。'};
+  assert.equal((await app.draft(write)).status,200);
+  app.reopen();
+  const saved=await app.read();
+  assert.equal(saved.opinionDraft.text,write.text);
+  assert.equal(saved.revision,1);
+  assert.deepEqual(saved.feedback,[]);
+  assert.equal((await app.draft({...write,text:'较旧的内容'})).status,409);
+  const next={...write,version:1};
+  assert.equal((await app.draft({...next,expectedRevision:0})).status,409);
+  assert.equal((await app.draft({...next,text:'字'.repeat(5001)})).status,400);
+  const {DatabaseSync}=await import('node:sqlite');
+  const db=new DatabaseSync(app.database);
+  try{
+    assert.ok(!db.prepare('SELECT state FROM projects').get().state.includes('加强洞察'));
+    for(const f of [{...focus,key:'B'},{...focus,pin:'changed'},{...focus,round:1},focus]){
+      db.prepare("UPDATE projects SET state=json_set(state,'$.focus',json(?))").run(JSON.stringify(f));
+      assert.equal((await app.read()).opinionDraft.text,f===focus?write.text:'');
+    }
+  }finally{db.close();}
+  assert.equal((await app.draft({...next,text:''})).status,200);
+  assert.equal((await app.read()).opinionDraft.text,'');
+  assert.equal((await app.draft(write)).status,409);
 });

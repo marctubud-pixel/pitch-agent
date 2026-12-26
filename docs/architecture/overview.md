@@ -1,5 +1,9 @@
 # 个人网页版与桌面运行入口
 
+## 选定稿与提案入口
+
+service.mjs 管理 opinion_drafts 与既有项目动作的事务。useOpinionDraft.ts 顺序写入未提交意见。proposalVersion.ts 统一对比、预览、当前稿与资料库状态。StartScreen.tsx 和 App.tsx 在同一输入中保留交付选择。brainstormProposal.ts 只准备待确认的提案文字与原件，沿用原有建项校验。
+
 ## 同稿排版和三套提案
 
 service.mjs 校验同稿试排、选样和历史版本。layout.mjs 调用 direction-studies.mjs 生成代表页，page-direction.mjs 与 html-deck.mjs 共用同一份画面和分页决定。editorial.mjs、talk-editor.mjs、creative-director.mjs 处理精编与演讲，母稿随项目保留。manuscript.mjs 按研究出处绑定竞品图。client-copy.mjs 供逐页稿、导出与三案页稿检查使用。

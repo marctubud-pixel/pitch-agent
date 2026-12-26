@@ -1,0 +1,5 @@
+.entry-box .brief-files .file-chip-name { flex: 1; }
+.entry-box .brief-files button { flex: none; }
+.entry-box .brief-files .brief-convert { width: auto; font: 13px/1.5 var(--sans); }
+.entry-box .brief-files + .hint { margin-top: -8px; }
+.entry-box .brief-delivery { font: 14px/1.65 var(--sans); color: #47453f; }

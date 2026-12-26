@@ -1,0 +1,10 @@
+.pd-gallery .pd-label { flex-wrap:wrap; row-gap:2px; line-height:1.55; }
+.pd-gallery .pd-label span { white-space:nowrap; }
+.pd-col-open span:last-child { margin:5px 0 0; }
+.ct-deck .ct-choice:has(small span) { text-align:left; overflow-wrap:anywhere; }
+.ct-deck .ct-choice small:has(span) { max-width:57%; line-height:1.6; text-align:right; }
+.ct-deck .ct-choice small span { display:block; }
+.lib-decks .lib-files .pv-current { padding-inline:12px; background:var(--paper-2); box-shadow:inset 3px 0 var(--ink); }
+.lib-decks .lib-file-text p { line-height:1.6; }
+.lib-decks .pv-current p { font-weight:600; }
+.pd-plans .pv-warning, .ct-deck-head .pv-warning, .ct-choice .pv-warning, .lib-decks .lib-file-text .pv-warning { color:#a03d16; }

@@ -69,6 +69,11 @@
   padding:12px var(--gutter) max(12px,env(safe-area-inset-bottom));font-size:14px
 }
 .bs-main {padding:22px var(--gutter) 34px}
+.bs-transfer-list {margin:14px 0;border-top:1px solid var(--soft)}
+.bs-transfer-list .bs-row {border-bottom:1px solid var(--soft);padding:7px 0;font-size:14px}
+.bs-transfer-list img {width:42px;height:48px;background:var(--soft)}
+.bs-transfer-list span:not(.bs-code) {flex:1 1 95px}
+.bs-transfer-target {margin-bottom:14px}
 .bs-field{display:block;margin-top:20px}
 .bs-field>span:first-child,.bs-label{display:block;font-weight:600;font-size:15px;margin-bottom:8px}
 .bs-field small {display:block;margin-top:6px}

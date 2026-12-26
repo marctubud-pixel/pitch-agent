@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, encodeFile, endpoint, safeURL, projectStatus, type Asset, type Project, type Summary } from '../live';
 import { Icon } from './Icon';
+import {proposalFiles} from './proposalVersion';
+import './ProposalVersion.css';
 
 interface Entry { id:string; name:string; brand:string; client:string; industry:string; date?:string }
 interface Catalog { projects:Entry[]; files:Asset[] }
@@ -75,13 +77,21 @@ export function Library({initialId, projects, close, open, pick, create, restore
     try {const response=await fetch(url); if(!response.ok) throw Error('读取文件失败'); pick(new File([await response.blob()],f.name))}
     catch(e){setError(String(e))} finally {setBusy(false)}
   }
-  function fileRows(files:Asset[]) {
-    return <ul className="lib-files">{files.map(f=><li key={f.url}><Icon name="doc" size={20} className="doc-ico"/>
-      <div className="lib-file-text"><strong>{f.name}</strong><span>{f.name.split('.').pop()?.toUpperCase()}</span></div>
-      <div className="lib-file-act"><a className="link-btn" href={safeURL(f.url)} download={f.name}>下载</a>
-      {pick && <button className="btn btn-sm" disabled={busy} onClick={()=>attach(f)}>加入参考资料</button>}</div></li>)}</ul>
+  function fileRow(f:Asset,deck?:ReturnType<typeof proposalFiles>[number]) {
+    const url=deck ? deck.url : f.url?.trim() && safeURL(f.url);
+    return <li key={f.url} className={deck?.current?'pv-current':undefined}><Icon name="doc" size={20} className="doc-ico"/>
+      <div className="lib-file-text"><strong>{f.name}</strong>
+        {deck?.label ? <p className={deck.warning?'pv-warning':undefined}>{deck.label}</p> : <span>{f.name.split('.').pop()?.toUpperCase()}</span>}
+      </div>
+      <div className="lib-file-act">{url ? <>
+        <a className="link-btn" href={url} download={f.name} aria-label={deck?.label ? '下载 '+deck.label+' '+f.name : undefined}>下载</a>
+        {pick && <button className="btn btn-sm" disabled={busy} onClick={()=>attach(f)}>加入参考资料</button>}
+      </> : <small>暂不可用</small>}</div></li>
   }
-  const decks=p?.artifacts.filter(a=>a.kind==='pptx') || [];
+  function fileRows(files:Asset[]) {
+    return <ul className="lib-files">{files.map(f=>fileRow(f))}</ul>
+  }
+  const decks=p ? proposalFiles(p) : [];
   const files=p ? [...(p.attachments || []),...p.artifacts.filter(a=>a.kind!=='pptx')] : [];
   return <div className={'sheet lib '+(mobile?'show-detail':'')} role="dialog" aria-label="比稿资料库">
     <div className="sheet-bar"><button className="back-link" onClick={close}>← {create?'回到首页':'返回'}</button>
@@ -118,7 +128,8 @@ export function Library({initialId, projects, close, open, pick, create, restore
             {open && <button className="btn btn-dark" onClick={()=>open(p)}>进入这个项目 →</button>}
           </header>
           {!!decks.length && <section className="lib-decks">
-            <h3 className="sub-title">当前 PPT · {decks.length}</h3>{fileRows(decks)}
+            <h3 className="sub-title">{p.fullProposal?'提案 PPT':'当前 PPT'} · {decks.length}</h3>
+            <ul className="lib-files">{decks.map(deck=>fileRow(deck.file,deck))}</ul>
           </section>}
           <details className="lib-group" key={'brief-'+p.id}>
             <summary>项目简报</summary>

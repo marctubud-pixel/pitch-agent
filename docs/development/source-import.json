@@ -2251,8 +2251,8 @@
       "reason": "接入夜航本机项目服务、页面状态或本机素材"
     },
     "apps/workbench-preview/nightflight/src/App.tsx": {
-      "sha256": "e1e18587dd1a6a3c5b80fb7b88ff5efc9e6e78e3e303de5a58b0693c119c2475",
-      "reason": "登记试排与选样操作，保留三案、十稿和脑暴入口。"
+      "sha256": "6c08df8e2754dbad0e09171a3d69d290b924eb6f193821ebbd6613a6241f7336",
+      "reason": "保留当前需求的交付选择与脑暴转入草稿。"
     },
     "apps/workbench-preview/nightflight/src/components/Attachments.tsx": {
       "sha256": "1bd9cd31bbfe89a109a4c992a2d3c62167d15fd6b58b450b890861f148cfc45f",
@@ -2271,16 +2271,16 @@
       "reason": "区分全自动文字 KV 一主两备和常规项目的引导。本机首页提供新建、继续、资料库和可展开的使用手册。"
     },
     "apps/workbench-preview/nightflight/src/components/Library.tsx": {
-      "sha256": "ed4c1aef9cf0fd0ed97a848eca44e27dee41a95d876dc0fb0d14d9da89234feb",
-      "reason": "整合桌面项目资料库及登录后模型设置菜单，保留夜航原生交互。接入同版交付判断、必改返工或可逆的版本历史。本机优先显示现稿与进入项目按钮，把简报、历史和其他文件折叠。"
+      "sha256": "94d08c41469e8b2c9a3957c966bdabeae57383ade3a28c937e1d8d2d2c0bef41",
+      "reason": "按文件显示提案状态与意见草稿。"
     },
     "apps/workbench-preview/nightflight/src/components/LogBar.tsx": {
       "sha256": "70ae094a27417b82a07ad1c7cba253389089e609b506e1700b98342598eea47f",
       "reason": "在完整提案工作区收起模式的附加说明，保留展开记录。"
     },
     "apps/workbench-preview/nightflight/src/components/StartScreen.tsx": {
-      "sha256": "f90dfb8c0cb5c7bc84727fa27315c36470845f45931d951e0ae7adef617fb400",
-      "reason": "简化全自动、协作和独立脑暴入口，增加本机纯文字 KV 在选图后停止的选项。本机按交付内容二选一，保留常规提案、协作和脑暴。"
+      "sha256": "3dcec44e0b66dd698dd6ce0d9054a417ef85cbc26394cbb0f75e3f733b4b7716",
+      "reason": "输入时显示交付范围，可将文字附件转为正文。"
     },
     "apps/workbench-preview/nightflight/src/components/TopBar.tsx": {
       "sha256": "e7b12f77219ee61121019235a489f7d877c6dce9824534202446db558417004b",

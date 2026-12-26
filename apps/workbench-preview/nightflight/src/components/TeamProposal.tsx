@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { safeURL, type Project, type TeamRoute } from '../live';
+import {proposalVersion} from './proposalVersion';
+import './ProposalVersion.css';
 
 const labels = { A: '主推', B: '备选一', C: '备选二' };
 // Follow the same content after editing. When a chapter is folded into another,
@@ -37,7 +39,9 @@ export function TeamProposal({p,routes,active,choose,page,turn,review,lock,busy}
     return f && safeURL(f.url);
   };
   const file = p.artifacts.find(a => a.kind === 'pptx' && a.name === active.pptx);
-  const download = file && p.delivery?.state !== 'stale' && safeURL(file.url);
+  const download = file && file.url?.trim() && p.delivery?.state !== 'stale' && safeURL(file.url);
+  const version = p.fullProposal ? proposalVersion(p,active) : undefined;
+  const backup = version && p.focus && !version.current && p.delivery?.state!=='stale';
   const prev = () => turn(Math.max(0,index-1));
   const next = () => turn(Math.min(slides.length-1,index+1));
   useEffect(() => {
@@ -63,12 +67,12 @@ export function TeamProposal({p,routes,active,choose,page,turn,review,lock,busy}
   if (!current) return <p className="pending">本版尚无可用预览。</p>;
   return <>
     <div className="ct-deck-head">
-      <div><p className="mono-label">{p.fullProposal?'版式':'04　提案预览'}　/　{labels[active.key]}</p>
+      <div><p className="mono-label">{version ? <>版式　/　{version.role}　·　<span className={version.warning?'pv-warning':undefined}>{version.status}</span></> : '04　提案预览　/　'+labels[active.key]}</p>
         <h1>{active.key}　{active.theme}</h1></div>
       <div className="btn-row">
         {lock && <button type="button" className="btn" onClick={lock} disabled={busy}>选定 {active.key} 案</button>}
         <button type="button" className="btn" onClick={() => show.current?.showModal()}>放映提案　▷</button>
-        {download && <a className="btn btn-dark" href={download} download={file.name}>下载 {active.key} 版{p.delivery?.cleared && (!p.focus||active.key===p.focus.key) ? '' : '待核稿'} PPTX ↓</a>}
+        {download && <a className="btn btn-dark" href={download} download={file.name}>下载 {active.key} 版{!version && !p.delivery?.cleared ? '待核稿' : ''} PPTX ↓</a>}
       </div>
     </div>
     <div className="ct-deck">
@@ -84,8 +88,15 @@ export function TeamProposal({p,routes,active,choose,page,turn,review,lock,busy}
       </section>
       <aside>
         <h3>{active.direction?.design?'同章节切换':'同页切换'}</h3>
-        {routes.map(r => <button type="button" key={r.key} className="ct-choice" aria-pressed={r.key === active.key}
-          disabled={!r.slides?.length} onClick={() => choose(r.key)}>{r.key}　{r.theme}<small>{r.direction?.design?r.direction.label:labels[r.key]}</small></button>)}
+        {routes.map(r => {
+          const item=p.fullProposal && proposalVersion(p,r);
+          return <button type="button" key={r.key} className="ct-choice" aria-pressed={r.key === active.key}
+            disabled={!r.slides?.length} onClick={() => choose(r.key)}>{r.key}　{r.theme}
+            <small>{r.direction?.design && !p.focus ? r.direction.label : item ? item.role : labels[r.key]}
+              {item && <span className={item.warning?'pv-warning':undefined}>{item.status}</span>}
+            </small>
+          </button>;
+        })}
         {controls}
         {p.fullProposal && (slides.length===20||current.slot!==undefined) && <div className="pd-jump">
           {([[8,'策略'],[12,'主视觉'],[16,'灯箱'],[18,'活动']] as const).map(([n,label])=>
@@ -116,8 +127,8 @@ export function TeamProposal({p,routes,active,choose,page,turn,review,lock,busy}
           <p className="ct-body">{current.notes}</p>
           <p className="ct-caption">← → 翻页　·　A / B / C 切换方案</p>
         </details>
-        <button type="button" className="link-btn" onClick={review}>看复核意见 ↗</button>
-        {!p.delivery?.cleared && <p className="ct-caption">{p.fullProposal && p.status==='running' && p.stage==='final' ? '正在终审，当前文件供预览。' : p.delivery?.reason || '仅供内部审看。'}</p>}
+        <button type="button" className="link-btn" onClick={review}>{backup?'回到选定的 '+p.focus?.key+' 案':'看复核意见'} ↗</button>
+        {!backup && !p.delivery?.cleared && <p className="ct-caption">{p.fullProposal && !p.focus && p.status==='running' && p.stage==='final' ? '正在终审，当前文件供预览。' : p.delivery?.reason || '仅供内部审看。'}</p>}
       </aside>
     </div>
     <dialog ref={show} aria-label="提案放映" className="ct-show">
